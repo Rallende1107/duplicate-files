@@ -105,24 +105,31 @@ class App(ctk.CTk):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
 
-        barra = ctk.CTkFrame(self, fg_color=BG_SURFACE, height=44, corner_radius=0)
+        # ── barra superior estilo Duplicate Cleaner Pro ───────────────
+        barra = ctk.CTkFrame(self, fg_color=BG_SURFACE, corner_radius=0)
         barra.grid(row=0, column=0, sticky="ew")
-        barra.columnconfigure(0, weight=1)
-        ctk.CTkLabel(barra, text=f"  {APP_TITLE}",
-                     font=("Segoe UI Semibold", 14), text_color=ACCENT,
-                     anchor="w").grid(row=0, column=0, sticky="w", padx=8, pady=9)
-        ctk.CTkLabel(barra, text=f"copia mejorada de Duplicate Cleaner Pro  ·  v{APP_VERSION}  ",
-                     font=FONT_SMALL, text_color=SUBTEXT).grid(row=0, column=1, padx=8)
-
-        self._nav = ctk.CTkSegmentedButton(
-            self, values=["1 · Criterios", "2 · Ubicacion", "3 · Analizar",
-                          "4 · Resultados"],
-            command=self._cambiar_seccion, font=FONT_BODY,
-            fg_color=BG_SURFACE, selected_color=ACCENT,
-            selected_hover_color=ACCENT_HOV, unselected_color=BG_SURFACE,
-            unselected_hover_color=BG_OVERLAY, text_color=TEXT)
-        self._nav.set("1 · Criterios")
-        self._nav.grid(row=1, column=0, sticky="ew", padx=12, pady=(8, 4))
+        self._nav_botones = {}
+        nav_def = [
+            ("Inicio", "🏠", "", 70, TEXT),
+            ("Criterios", "🔍  Criterios de Busqueda", "Que encontrar", 195, TEXT),
+            ("Ubicacion", "📁  Ubicacion de busqueda", "Donde mirar", 195, TEXT),
+            ("Analizar", "▶  Analizar ahora", "Modo de imagen", 160, TEXT),
+            ("Duplicados", "📄  Archivos duplicados", "0 archivos", 180, TEXT),
+            ("Eliminar", "🗑  Eliminar archivo", "sobre los marcados", 160, ERROR),
+            ("Herramientas", "🧰  Herramientas", "utilidades", 140, TEXT),
+            ("Opciones", "⚙  Opciones", "ajustes", 110, TEXT),
+        ]
+        for nombre, titulo, sub, ancho, color in nav_def:
+            texto = titulo if not sub else "%s\n%s" % (titulo, sub)
+            b = ctk.CTkButton(barra, text=texto, font=FONT_SMALL, width=ancho,
+                              height=46, corner_radius=6,
+                              fg_color="transparent", text_color=color,
+                              hover_color=BG_OVERLAY,
+                              command=lambda n=nombre: self._ir(n))
+            b.pack(side="left", padx=2, pady=4)
+            self._nav_botones[nombre] = b
+        ctk.CTkLabel(barra, text="v%s " % APP_VERSION, font=("Segoe UI", 10),
+                     text_color=SUBTEXT).pack(side="right", padx=8)
 
         self._contenedor = ctk.CTkFrame(self, fg_color=BG_BASE, corner_radius=0)
         self._contenedor.grid(row=2, column=0, sticky="nsew")
@@ -130,16 +137,42 @@ class App(ctk.CTk):
         self._contenedor.rowconfigure(0, weight=1)
 
         self._secciones = {}
-        for nombre, armar in (("1 · Criterios", self._armar_criterios),
-                              ("2 · Ubicacion", self._armar_ubicacion),
-                              ("3 · Analizar", self._armar_analizar),
-                              ("4 · Resultados", self._armar_resultados)):
+        for nombre, armar in (("Inicio", self._armar_inicio),
+                              ("Criterios", self._armar_criterios),
+                              ("Ubicacion", self._armar_ubicacion),
+                              ("Analizar", self._armar_analizar),
+                              ("Duplicados", self._armar_resultados),
+                              ("Eliminar", self._armar_eliminar),
+                              ("Herramientas", self._armar_herramientas),
+                              ("Opciones", self._armar_opciones)):
             f = ctk.CTkFrame(self._contenedor, fg_color=BG_BASE, corner_radius=0)
             f.grid(row=0, column=0, sticky="nsew")
             armar(f)
             self._secciones[nombre] = f
-        self._cambiar_seccion("1 · Criterios")
+        self._ir("Inicio")
         self._habilitar_dnd()
+
+    def _ir(self, nombre):
+        self._secciones[nombre].tkraise()
+        for n, b in self._nav_botones.items():
+            activo = n == nombre
+            base_color = ERROR if n == "Eliminar" else TEXT
+            b.configure(fg_color=ACCENT if activo else "transparent",
+                        text_color=BG_BASE if activo else base_color)
+        if nombre == "Analizar":
+            self._refrescar_resumen()
+        if nombre == "Eliminar":
+            self._refrescar_badges()
+
+    def _actualizar_nav(self):
+        """Subtitulos dinamicos como DCP: modo actual y n de duplicados."""
+        self._nav_botones["Analizar"].configure(
+            text="▶  Analizar ahora\nModo %s" % self._modo.lower())
+        n = 0
+        if self._resultado and self._resultado.get("groups"):
+            n = sum(len(g) for g in self._resultado["groups"])
+        self._nav_botones["Duplicados"].configure(
+            text="📄  Archivos duplicados\n%d archivos" % n)
 
     def _habilitar_dnd(self):
         """Arrastrar carpetas del Explorador a las listas de Ubicacion."""
@@ -156,10 +189,91 @@ class App(ctk.CTk):
             if os.path.isdir(ruta):
                 self._insertar_ruta(os.path.normpath(ruta))
 
-    def _cambiar_seccion(self, nombre):
-        self._secciones[nombre].tkraise()
-        if nombre == "3 · Analizar":
-            self._refrescar_resumen()
+    # ==================================================================
+    #  INICIO (el home de DCP con el asistente de perfiles)
+    # ==================================================================
+    _PERFILES = {
+        "Buscar archivos duplicados exactos": ("Regular", None),
+        "Concordancia rapida (solo atributos)": ("Regular", "atributos"),
+        "Busqueda rapida de imagenes similares": ("Imagen", "Coincidencia buena"),
+        "Coincidencia exacta de imagenes": ("Imagen", "Coincidencia exacta"),
+        "Duplicados de musica (audio decodificado)": ("Audio", None),
+        "Duplicados de video (mismo stream)": ("Video", "Hash - Video + Audio"),
+        "Duplicados de video por frames similares": ("Video", "Miniaturas (frames similares)"),
+    }
+
+    def _armar_inicio(self, raiz):
+        raiz.columnconfigure(1, weight=1)
+        izq = ctk.CTkFrame(raiz, fg_color="transparent", width=300)
+        izq.grid(row=0, column=0, sticky="ns", padx=(30, 10), pady=30)
+        ctk.CTkLabel(izq, text="🌀", font=("Segoe UI", 64)).pack(pady=(20, 0))
+        ctk.CTkLabel(izq, text="Duplicate", font=("Segoe UI Semibold", 30),
+                     text_color=ERROR).pack()
+        ctk.CTkLabel(izq, text="Files", font=("Segoe UI Semibold", 30),
+                     text_color=TEXT).pack()
+        ctk.CTkLabel(izq, text="Version %s\ncopia mejorada de Duplicate Cleaner Pro"
+                     % APP_VERSION, font=FONT_SMALL, text_color=SUBTEXT,
+                     justify="center").pack(pady=8)
+
+        der = ctk.CTkFrame(raiz, fg_color="transparent")
+        der.grid(row=0, column=1, sticky="new", padx=(10, 30), pady=30)
+        der.columnconfigure(0, weight=1)
+
+        def seccion(titulo):
+            m = ctk.CTkFrame(der, fg_color=BG_SURFACE, corner_radius=8)
+            m.pack(fill="x", pady=(0, 10))
+            ctk.CTkLabel(m, text=titulo, font=FONT_TITLE, text_color=ACCENT,
+                         anchor="w").pack(fill="x", padx=14, pady=(8, 4))
+            return m
+
+        m = seccion("Nueva busqueda")
+        fila = ctk.CTkFrame(m, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(0, 10))
+        ctk.CTkButton(fila, text="⭐ Nueva busqueda", font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=self._nueva_busqueda).pack(side="left")
+        ctk.CTkLabel(fila, text="  Cierra el analisis actual y limpia las rutas.",
+                     font=("Segoe UI", 10), text_color=SUBTEXT).pack(side="left")
+
+        m = seccion("Asistente")
+        fila = ctk.CTkFrame(m, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(0, 4))
+        self._perfil_var = tk.StringVar(value=list(self._PERFILES)[0])
+        ctk.CTkOptionMenu(fila, values=list(self._PERFILES),
+                          variable=self._perfil_var, font=FONT_SMALL, width=330,
+                          fg_color=BG_INPUT, button_color=BG_OVERLAY,
+                          button_hover_color=ACCENT, dropdown_fg_color=BG_INPUT,
+                          text_color=TEXT).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fila, text="→ OK", font=FONT_SMALL, width=70,
+                      fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
+                      command=self._aplicar_perfil).pack(side="left")
+        ctk.CTkLabel(m, text="  Configura los criterios por ti y te lleva a elegir "
+                             "las carpetas.",
+                     font=("Segoe UI", 10), text_color=SUBTEXT,
+                     anchor="w").pack(fill="x", padx=14, pady=(0, 10))
+
+    def _nueva_busqueda(self):
+        self._resultado = None
+        self._marcas = set()
+        self._rutas = []
+        self._pintar_rutas()
+        self._tree.delete(*self._tree.get_children())
+        self._iid_info = {}
+        self._stats.configure(text="")
+        self._barra.set(0)
+        self._actualizar_nav()
+        self._ir("Criterios")
+
+    def _aplicar_perfil(self):
+        modo, extra = self._PERFILES[self._perfil_var.get()]
+        self._elegir_modo(modo)
+        if modo == "Regular":
+            self._metodo_regular.set("atributos" if extra == "atributos" else "sha")
+        elif modo == "Imagen" and extra:
+            self._nivel_imagen.set(extra)
+        elif modo == "Video" and extra:
+            self._metodo_video.set(extra)
+        self._ir("Ubicacion")
 
     # ==================================================================
     #  1) CRITERIOS
@@ -400,6 +514,10 @@ class App(ctk.CTk):
         for m, p in self._paneles_modo.items():
             p.pack_forget()
         self._paneles_modo[modo].pack(fill="x")
+        try:
+            self._actualizar_nav()
+        except (AttributeError, KeyError):
+            pass    # aun construyendo la ventana
 
     # ==================================================================
     #  2) UBICACION
@@ -547,8 +665,7 @@ class App(ctk.CTk):
         self._btn_ver = ctk.CTkButton(raiz, text="Ir a resultados  →", font=FONT_BODY,
                                       fg_color=ACCENT, text_color=BG_BASE,
                                       hover_color=ACCENT_HOV, state="disabled",
-                                      command=lambda: (self._nav.set("4 · Resultados"),
-                                                       self._cambiar_seccion("4 · Resultados")))
+                                      command=lambda: self._ir("Duplicados"))
         self._btn_ver.grid(row=5, column=0)
 
     def _refrescar_resumen(self):
@@ -701,9 +818,9 @@ class App(ctk.CTk):
                 self._btn_ver.configure(
                     state="normal" if res["groups"] else "disabled")
                 self._pintar_resultados()
+                self._actualizar_nav()
                 if res["groups"]:
-                    self._nav.set("4 · Resultados")
-                    self._cambiar_seccion("4 · Resultados")
+                    self._ir("Duplicados")
             self.after(0, fin)
 
         threading.Thread(target=trabajo, daemon=True).start()
@@ -1196,3 +1313,421 @@ class App(ctk.CTk):
         self._correr_accion(
             lambda: engine.deshacer(archivo, self._log, self._progreso,
                                     self._cancel), fin)
+
+    # ==================================================================
+    #  ELIMINAR ARCHIVO (la seccion roja de DCP, sub-pestañas laterales)
+    # ==================================================================
+    def _armar_eliminar(self, raiz):
+        raiz.columnconfigure(1, weight=1)
+        raiz.rowconfigure(1, weight=1)
+
+        cab = ctk.CTkFrame(raiz, fg_color=ERROR, corner_radius=0, height=34)
+        cab.grid(row=0, column=0, columnspan=2, sticky="ew")
+        ctk.CTkLabel(cab, text="  🗑  Eliminar archivo  ·  actua sobre los ARCHIVOS "
+                               "MARCADOS en Archivos duplicados",
+                     font=FONT_SMALL, text_color=BG_BASE,
+                     anchor="w").pack(side="left", padx=8, pady=6)
+        self._badge = ctk.CTkLabel(cab, text="0 Archivo(s) Marcado(s)",
+                                   font=FONT_SMALL, text_color=BG_BASE)
+        self._badge.pack(side="right", padx=12)
+
+        lateral = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8, width=190)
+        lateral.grid(row=1, column=0, sticky="nsw", padx=(12, 6), pady=10)
+        lateral.grid_propagate(False)
+        self._paneles_elim = {}
+        self._botones_elim = {}
+        contenido = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8)
+        contenido.grid(row=1, column=1, sticky="nsew", padx=(0, 12), pady=10)
+
+        def subtab(nombre):
+            b = ctk.CTkButton(lateral, text=nombre, font=FONT_SMALL, anchor="w",
+                              fg_color="transparent", text_color=TEXT,
+                              hover_color=BG_OVERLAY,
+                              command=lambda n=nombre: self._ir_elim(n))
+            b.pack(fill="x", padx=8, pady=3)
+            self._botones_elim[nombre] = b
+            p = ctk.CTkFrame(contenido, fg_color="transparent")
+            self._paneles_elim[nombre] = p
+            return p
+
+        # --- Eliminar archivos ---
+        p = subtab("🗑  Eliminar archivos")
+        ctk.CTkLabel(p, text="Eliminar archivos", font=FONT_TITLE,
+                     text_color=ERROR, anchor="w").pack(fill="x", padx=14, pady=(12, 6))
+        self._a_papelera = tk.BooleanVar(value=True)
+        ctk.CTkCheckBox(p, text="Enviar borrados a la Papelera de reciclaje "
+                                "(restaurables desde Windows)",
+                        variable=self._a_papelera, font=FONT_SMALL,
+                        text_color=TEXT, fg_color=ACCENT, hover_color=ACCENT,
+                        checkmark_color=BG_BASE).pack(anchor="w", padx=16, pady=4)
+        ctk.CTkButton(p, text="🗑  Eliminar archivos marcados", font=FONT_BODY,
+                      fg_color=ERROR, text_color=BG_BASE, hover_color="#D06478",
+                      command=self._eliminar_dcp).pack(anchor="w", padx=16, pady=10)
+
+        # --- Mover / Copiar ---
+        p = subtab("📂  Mover / Copiar")
+        ctk.CTkLabel(p, text="Mover / Copiar archivos", font=FONT_TITLE,
+                     text_color=ACCENT, anchor="w").pack(fill="x", padx=14, pady=(12, 6))
+        fila = ctk.CTkFrame(p, fg_color="transparent")
+        fila.pack(fill="x", padx=16, pady=2)
+        ctk.CTkLabel(fila, text="Carpeta destino:", font=FONT_SMALL,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        self._dest_mc = tk.StringVar()
+        ctk.CTkEntry(fila, textvariable=self._dest_mc, font=FONT_SMALL, width=380,
+                     fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila, text="📁", width=36, font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=ACCENT,
+                      command=lambda: self._dest_mc.set(
+                          filedialog.askdirectory() or self._dest_mc.get())
+                      ).pack(side="left")
+        ctk.CTkLabel(p, text="Se reproduce la estructura de carpetas de origen "
+                             "en el destino (como DCP).",
+                     font=("Segoe UI", 10), text_color=SUBTEXT,
+                     anchor="w").pack(fill="x", padx=16, pady=2)
+        fila2 = ctk.CTkFrame(p, fg_color="transparent")
+        fila2.pack(fill="x", padx=16, pady=8)
+        ctk.CTkButton(fila2, text="Mover archivos (con undo)", font=FONT_SMALL,
+                      fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
+                      command=self._mover_dcp).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fila2, text="Copiar archivos", font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=self._copiar_dcp).pack(side="left")
+
+        # --- Renombrar ---
+        p = subtab("✏  Renombrar")
+        ctk.CTkLabel(p, text="Renombrar archivos", font=FONT_TITLE,
+                     text_color=ACCENT, anchor="w").pack(fill="x", padx=14, pady=(12, 6))
+        fila = ctk.CTkFrame(p, fg_color="transparent")
+        fila.pack(fill="x", padx=16, pady=2)
+        ctk.CTkLabel(fila, text="Prefijo:", font=FONT_SMALL, text_color=TEXT,
+                     width=60, anchor="e").pack(side="left", padx=(0, 6))
+        self._ren_pre = tk.StringVar()
+        ctk.CTkEntry(fila, textvariable=self._ren_pre, font=FONT_SMALL, width=280,
+                     fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                     text_color=TEXT).pack(side="left")
+        fila2 = ctk.CTkFrame(p, fg_color="transparent")
+        fila2.pack(fill="x", padx=16, pady=2)
+        ctk.CTkLabel(fila2, text="Sufijo:", font=FONT_SMALL, text_color=TEXT,
+                     width=60, anchor="e").pack(side="left", padx=(0, 6))
+        self._ren_suf = tk.StringVar(value="_DUPLICATE")
+        ctk.CTkEntry(fila2, textvariable=self._ren_suf, font=FONT_SMALL, width=280,
+                     fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                     text_color=TEXT).pack(side="left")
+        ctk.CTkButton(p, text="✏  Renombrar archivos marcados (con undo)",
+                      font=FONT_SMALL, fg_color=ACCENT, text_color=BG_BASE,
+                      hover_color=ACCENT_HOV,
+                      command=self._renombrar_dcp).pack(anchor="w", padx=16, pady=10)
+
+        # --- Exportar ---
+        p = subtab("📤  Exportar")
+        ctk.CTkLabel(p, text="Exportar", font=FONT_TITLE, text_color=ACCENT,
+                     anchor="w").pack(fill="x", padx=14, pady=(12, 6))
+        ctk.CTkButton(p, text="Exportar la lista de duplicados a CSV…",
+                      font=FONT_SMALL, fg_color=BG_OVERLAY, text_color=TEXT,
+                      hover_color=BG_INPUT,
+                      command=self._csv).pack(anchor="w", padx=16, pady=4)
+        ctk.CTkButton(p, text="Informe HTML con miniaturas…",
+                      font=FONT_SMALL, fg_color=BG_OVERLAY, text_color=TEXT,
+                      hover_color=BG_INPUT,
+                      command=self._html).pack(anchor="w", padx=16, pady=4)
+        ctk.CTkButton(p, text="Deshacer un movimiento/renombrado…",
+                      font=FONT_SMALL, fg_color=BG_OVERLAY, text_color=TEXT,
+                      hover_color=BG_INPUT,
+                      command=self._deshacer).pack(anchor="w", padx=16, pady=4)
+
+        self._ir_elim("🗑  Eliminar archivos")
+
+    def _ir_elim(self, nombre):
+        for n, b in self._botones_elim.items():
+            b.configure(fg_color=ACCENT if n == nombre else "transparent",
+                        text_color=BG_BASE if n == nombre else TEXT)
+        for p in self._paneles_elim.values():
+            p.pack_forget()
+        self._paneles_elim[nombre].pack(fill="both", expand=True)
+
+    def _refrescar_badges(self):
+        v = self._victimas()
+        peso = sum(r.size for r in v)
+        self._badge.configure(text="%d Archivo(s) Marcado(s)  (%s)"
+                              % (len(v), imgdupe.human(peso)))
+
+    def _eliminar_dcp(self):
+        if self._a_papelera.get():
+            self._eliminar()
+            return
+        v = self._victimas()
+        if not v:
+            messagebox.showinfo(APP_TITLE, "No hay archivos marcados.")
+            return
+        if not messagebox.askyesno(
+                "Eliminar DEFINITIVO",
+                "BORRAR %d archivo(s) sin pasar por la Papelera?\n"
+                "Esto es IRREVERSIBLE." % len(v), icon="warning", default="no"):
+            return
+
+        def fin(out):
+            if out is not None:
+                self._tras_accion(v)
+                self._refrescar_badges()
+
+        self._correr_accion(
+            lambda: engine.borrar(v, self._log, self._progreso, self._cancel,
+                                  papelera=False), fin)
+
+    def _mover_dcp(self):
+        if self._dest_mc.get().strip():
+            v = self._victimas()
+            if not v:
+                messagebox.showinfo(APP_TITLE, "No hay archivos marcados.")
+                return
+
+            def fin(out):
+                if out:
+                    self._tras_accion(v)
+                    self._refrescar_badges()
+
+            destino = self._dest_mc.get().strip()
+            self._correr_accion(
+                lambda: engine.mover(v, destino, self._log, self._progreso,
+                                     self._cancel), fin)
+        else:
+            self._mover()
+
+    def _copiar_dcp(self):
+        v = self._victimas()
+        if not v:
+            messagebox.showinfo(APP_TITLE, "No hay archivos marcados.")
+            return
+        destino = self._dest_mc.get().strip() or filedialog.askdirectory()
+        if not destino:
+            return
+
+        def fin(out):
+            if out is not None:
+                self._contador.configure(text="Copiados %d (originales intactos)"
+                                         % out, text_color=SUCCESS)
+
+        self._correr_accion(
+            lambda: engine.copiar(v, destino, self._log, self._progreso,
+                                  self._cancel), fin)
+
+    def _renombrar_dcp(self):
+        v = self._victimas()
+        if not v:
+            messagebox.showinfo(APP_TITLE, "No hay archivos marcados.")
+            return
+        pre = self._ren_pre.get().strip()
+        suf = self._ren_suf.get().strip()
+        if not pre and not suf:
+            messagebox.showinfo(APP_TITLE, "Escribe un prefijo o un sufijo.")
+            return
+
+        def fin(out):
+            if out:
+                self._tras_accion(v)
+                self._refrescar_badges()
+
+        self._correr_accion(
+            lambda: engine.renombrar(v, pre, suf, self._log, self._progreso,
+                                     self._cancel), fin)
+
+    # ==================================================================
+    #  HERRAMIENTAS (carpetas vacias / hash / unidades)
+    # ==================================================================
+    def _armar_herramientas(self, raiz):
+        raiz.columnconfigure(1, weight=1)
+        raiz.rowconfigure(0, weight=1)
+        lateral = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8, width=190)
+        lateral.grid(row=0, column=0, sticky="nsw", padx=(12, 6), pady=10)
+        lateral.grid_propagate(False)
+        contenido = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8)
+        contenido.grid(row=0, column=1, sticky="nsew", padx=(0, 12), pady=10)
+        contenido.columnconfigure(0, weight=1)
+        contenido.rowconfigure(1, weight=1)
+        self._paneles_her = {}
+        self._botones_her = {}
+
+        def subtab(nombre):
+            b = ctk.CTkButton(lateral, text=nombre, font=FONT_SMALL, anchor="w",
+                              fg_color="transparent", text_color=TEXT,
+                              hover_color=BG_OVERLAY,
+                              command=lambda n=nombre: self._ir_her(n))
+            b.pack(fill="x", padx=8, pady=3)
+            self._botones_her[nombre] = b
+            p = ctk.CTkFrame(contenido, fg_color="transparent")
+            self._paneles_her[nombre] = p
+            return p
+
+        # --- carpetas vacias ---
+        p = subtab("📁  Carpetas vacias")
+        fila = ctk.CTkFrame(p, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(12, 4))
+        ctk.CTkLabel(fila, text="Ruta:", font=FONT_SMALL,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        self._vac_ruta = tk.StringVar()
+        ctk.CTkEntry(fila, textvariable=self._vac_ruta, font=FONT_SMALL, width=380,
+                     fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila, text="📁", width=36, font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=ACCENT,
+                      command=lambda: self._vac_ruta.set(
+                          filedialog.askdirectory() or self._vac_ruta.get())
+                      ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila, text="▶ Analizar", font=FONT_SMALL,
+                      fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
+                      command=self._buscar_vacias).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila, text="Eliminar vacias", font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=ERROR, hover_color=BG_INPUT,
+                      command=self._eliminar_vacias).pack(side="left")
+        self._vac_lista = tk.Listbox(p, bg=BG_INPUT, fg=TEXT, relief="flat", bd=0,
+                                     font=("Segoe UI", 10), height=18,
+                                     selectbackground=ACCENT,
+                                     selectforeground=BG_BASE, highlightthickness=0)
+        self._vac_lista.pack(fill="both", expand=True, padx=14, pady=(4, 12))
+
+        # --- herramienta hash ---
+        p = subtab("🔑  Herramienta hash")
+        fila = ctk.CTkFrame(p, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(12, 4))
+        ctk.CTkLabel(fila, text="Hash:", font=FONT_SMALL,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        self._hash_tool = tk.StringVar(value="SHA-256")
+        ctk.CTkOptionMenu(fila, values=["MD5", "SHA-1", "SHA-256", "SHA-512",
+                                        "Blake2b", "CRC32"],
+                          variable=self._hash_tool, font=FONT_SMALL, width=110,
+                          fg_color=BG_INPUT, button_color=BG_OVERLAY,
+                          button_hover_color=ACCENT, dropdown_fg_color=BG_INPUT,
+                          text_color=TEXT).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fila, text="Elegir archivos…", font=FONT_SMALL,
+                      fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
+                      command=self._hashear_archivos).pack(side="left")
+        self._hash_salida = tk.Text(p, bg=BG_INPUT, fg=TEXT, relief="flat", bd=0,
+                                    font=("Consolas", 10), height=20, wrap="none",
+                                    state="disabled")
+        self._hash_salida.pack(fill="both", expand=True, padx=14, pady=(4, 12))
+
+        # --- unidades ---
+        p = subtab("💽  Unidades")
+        self._uni_texto = ctk.CTkLabel(p, text="", font=("Consolas", 11),
+                                       text_color=TEXT, justify="left", anchor="nw")
+        self._uni_texto.pack(fill="both", expand=True, padx=14, pady=12)
+
+        self._ir_her("📁  Carpetas vacias")
+
+    def _ir_her(self, nombre):
+        for n, b in self._botones_her.items():
+            b.configure(fg_color=ACCENT if n == nombre else "transparent",
+                        text_color=BG_BASE if n == nombre else TEXT)
+        for p in self._paneles_her.values():
+            p.pack_forget()
+        self._paneles_her[nombre].pack(fill="both", expand=True)
+        if "Unidades" in nombre:
+            self._refrescar_unidades()
+
+    def _buscar_vacias(self):
+        ruta = self._vac_ruta.get().strip()
+        if not ruta or not os.path.isdir(ruta):
+            messagebox.showinfo(APP_TITLE, "Elige una ruta valida.")
+            return
+        self._vac_lista.delete(0, "end")
+        for d in engine.carpetas_vacias(ruta):
+            self._vac_lista.insert("end", d)
+        if not self._vac_lista.size():
+            self._vac_lista.insert("end", "(sin carpetas vacias)")
+
+    def _eliminar_vacias(self):
+        vacias = [v for v in self._vac_lista.get(0, "end")
+                  if os.path.isdir(v)]
+        if not vacias:
+            return
+        if not messagebox.askyesno("Carpetas vacias",
+                                   "Eliminar %d carpeta(s) vacia(s)?" % len(vacias)):
+            return
+        n = engine.eliminar_carpetas(vacias, self._log)
+        self._buscar_vacias()
+        messagebox.showinfo("Carpetas vacias", "%d carpeta(s) eliminada(s)." % n)
+
+    def _hashear_archivos(self):
+        rutas = filedialog.askopenfilenames(title="Archivos a hashear")
+        if not rutas:
+            return
+        mapa = {"MD5": "md5", "SHA-1": "sha1", "SHA-256": "sha256",
+                "SHA-512": "sha512", "Blake2b": "blake2b", "CRC32": "crc32"}
+        metodo = mapa[self._hash_tool.get()]
+        self._hash_salida.configure(state="normal")
+        self._hash_salida.delete("1.0", "end")
+        for ruta in rutas:
+            try:
+                h = engine._hash_archivo(ruta, metodo)
+            except OSError as e:
+                h = "ERROR: %s" % e
+            self._hash_salida.insert("end", "%s\n  %s\n\n"
+                                     % (os.path.basename(ruta), h))
+        self._hash_salida.configure(state="disabled")
+
+    def _refrescar_unidades(self):
+        import shutil as _sh
+        import string
+        lineas = ["%-8s %12s %12s %12s" % ("Unidad", "Total", "Usado", "Libre"),
+                  "-" * 50]
+        for letra in string.ascii_uppercase:
+            raiz = letra + ":\\"
+            if os.path.exists(raiz):
+                try:
+                    u = _sh.disk_usage(raiz)
+                    lineas.append("%-8s %12s %12s %12s"
+                                  % (raiz, imgdupe.human(u.total),
+                                     imgdupe.human(u.used), imgdupe.human(u.free)))
+                except OSError:
+                    pass
+        self._uni_texto.configure(text="\n".join(lineas))
+
+    # ==================================================================
+    #  OPCIONES
+    # ==================================================================
+    def _armar_opciones(self, raiz):
+        marco = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8)
+        marco.pack(fill="x", padx=12, pady=10)
+        ctk.CTkLabel(marco, text="General", font=FONT_TITLE, text_color=ACCENT,
+                     anchor="w").pack(fill="x", padx=14, pady=(8, 4))
+        fila = ctk.CTkFrame(marco, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(0, 10))
+        ctk.CTkButton(fila, text="Borrar cache de imagenes", font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=self._borrar_cache).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(fila, text="Abrir carpeta del cache", font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=lambda: os.startfile(
+                          os.path.join(os.path.expanduser("~"), ".imgdupe"))
+                      ).pack(side="left")
+        ctk.CTkLabel(marco, text="  El cache (~\\.imgdupe\\cache.db) guarda los hashes "
+                                 "de imagen: los re-escaneos solo analizan lo nuevo.",
+                     font=("Segoe UI", 10), text_color=SUBTEXT,
+                     anchor="w").pack(fill="x", padx=14, pady=(0, 10))
+
+        marco2 = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8)
+        marco2.pack(fill="x", padx=12, pady=(0, 10))
+        ctk.CTkLabel(marco2, text="Acerca de", font=FONT_TITLE, text_color=ACCENT,
+                     anchor="w").pack(fill="x", padx=14, pady=(8, 4))
+        ctk.CTkLabel(
+            marco2,
+            text=("Duplicate Files %s  ·  copia mejorada de Duplicate Cleaner Pro\n\n"
+                  "Construido con:\n"
+                  "  Python + customtkinter (GUI)\n"
+                  "  Pillow + numpy (motor visual dHash/pHash/SSIM)\n"
+                  "  FFmpeg via imageio-ffmpeg (modos Audio y Video)\n"
+                  "  SQLite (cache de hashes)  ·  send2trash (Papelera)\n"
+                  "  tkinterdnd2 (arrastrar y soltar)") % APP_VERSION,
+            font=("Consolas", 11), text_color=TEXT, justify="left",
+            anchor="w").pack(fill="x", padx=14, pady=(0, 12))
+
+    def _borrar_cache(self):
+        ruta = os.path.join(os.path.expanduser("~"), ".imgdupe", "cache.db")
+        try:
+            if os.path.exists(ruta):
+                os.remove(ruta)
+            messagebox.showinfo("Cache", "Cache borrado. El proximo analisis de "
+                                         "imagenes hashea todo de nuevo.")
+        except OSError as e:
+            messagebox.showerror("Cache", "No se pudo borrar: %s" % e)

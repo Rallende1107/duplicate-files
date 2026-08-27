@@ -557,6 +557,56 @@ def renombrar(victims, prefijo, sufijo, log, progress, cancel):
     return len(registro), ruta_undo
 
 
+def copiar(victims, destino, log, progress, cancel):
+    """COPIA los marcados (los originales quedan intactos), replicando
+    unidad/ruta como en mover."""
+    dest = Path(destino).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for i, r in enumerate(victims, 1):
+        if cancel.is_set():
+            break
+        drive, rest = os.path.splitdrive(r.path)
+        sub = dest / drive.replace(":", "") / rest.lstrip("\\/")
+        sub.parent.mkdir(parents=True, exist_ok=True)
+        t, k = sub, 1
+        while t.exists():
+            t = sub.with_name("%s__%d%s" % (sub.stem, k, sub.suffix))
+            k += 1
+        try:
+            shutil.copy2(r.path, str(t))
+            n += 1
+        except OSError as e:
+            log("error", "  no se pudo copiar %s: %s" % (r.path, e))
+        progress(i, len(victims), "Copiando marcados")
+    return n
+
+
+def carpetas_vacias(raiz):
+    """Lista las carpetas vacias bajo raiz (incluye cadenas de vacias)."""
+    vacias = []
+    for d, dirs, files in os.walk(raiz, topdown=False):
+        if files:
+            continue
+        hijos = [os.path.join(d, x) for x in dirs]
+        if all(h in vacias for h in hijos):
+            vacias.append(d)
+    vacias = [v for v in vacias
+              if os.path.normcase(v) != os.path.normcase(os.path.abspath(raiz))]
+    return sorted(vacias)
+
+
+def eliminar_carpetas(vacias, log):
+    n = 0
+    for d in sorted(vacias, key=len, reverse=True):   # las mas profundas primero
+        try:
+            os.rmdir(d)
+            n += 1
+        except OSError as e:
+            log("error", "  no se pudo eliminar %s: %s" % (d, e))
+    return n
+
+
 def exportar_csv(destino, groups, marcas):
     """CSV con todos los grupos y el estado de marcado."""
     import csv
