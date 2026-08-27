@@ -607,6 +607,23 @@ def eliminar_carpetas(vacias, log):
     return n
 
 
+def buscar_nombres(carpeta_busco, carpeta_donde, con_extension=False):
+    """'Search and match files from a folder' de DCP: para cada archivo de
+    carpeta_busco, DONDE esta (por nombre) dentro de carpeta_donde.
+    Devuelve [(ruta_buscada, [rutas_encontradas])]."""
+    indice = defaultdict(list)
+    for d, _dirs, files in os.walk(carpeta_donde):
+        for f in files:
+            k = f.lower() if con_extension else os.path.splitext(f)[0].lower()
+            indice[k].append(os.path.join(d, f))
+    out = []
+    for d, _dirs, files in os.walk(carpeta_busco):
+        for f in sorted(files):
+            k = f.lower() if con_extension else os.path.splitext(f)[0].lower()
+            out.append((os.path.join(d, f), indice.get(k, [])))
+    return out
+
+
 def exportar_csv(destino, groups, marcas):
     """CSV con todos los grupos y el estado de marcado."""
     import csv

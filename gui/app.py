@@ -1607,6 +1607,53 @@ class App(ctk.CTk):
                                     state="disabled")
         self._hash_salida.pack(fill="both", expand=True, padx=14, pady=(4, 12))
 
+        # --- buscar por nombre (Search and match de DCP) ---
+        p = subtab("🔎  Buscar por nombre")
+        fila = ctk.CTkFrame(p, fg_color="transparent")
+        fila.pack(fill="x", padx=14, pady=(12, 2))
+        ctk.CTkLabel(fila, text="Busco los archivos de:", font=FONT_SMALL,
+                     text_color=TEXT, width=150,
+                     anchor="e").pack(side="left", padx=(0, 6))
+        self._bn_a = tk.StringVar()
+        ctk.CTkEntry(fila, textvariable=self._bn_a, font=FONT_SMALL, width=380,
+                     fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila, text="📁", width=36, font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=ACCENT,
+                      command=lambda: self._bn_a.set(
+                          filedialog.askdirectory() or self._bn_a.get())
+                      ).pack(side="left")
+        fila2 = ctk.CTkFrame(p, fg_color="transparent")
+        fila2.pack(fill="x", padx=14, pady=2)
+        ctk.CTkLabel(fila2, text="Dentro de:", font=FONT_SMALL,
+                     text_color=TEXT, width=150,
+                     anchor="e").pack(side="left", padx=(0, 6))
+        self._bn_b = tk.StringVar()
+        ctk.CTkEntry(fila2, textvariable=self._bn_b, font=FONT_SMALL, width=380,
+                     fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila2, text="📁", width=36, font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=ACCENT,
+                      command=lambda: self._bn_b.set(
+                          filedialog.askdirectory() or self._bn_b.get())
+                      ).pack(side="left")
+        fila3 = ctk.CTkFrame(p, fg_color="transparent")
+        fila3.pack(fill="x", padx=14, pady=(4, 2))
+        self._bn_ext = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(fila3, text="Comparar CON extension",
+                        variable=self._bn_ext, font=FONT_SMALL, text_color=TEXT,
+                        fg_color=ACCENT, hover_color=ACCENT,
+                        checkmark_color=BG_BASE).pack(side="left", padx=(156, 10))
+        ctk.CTkButton(fila3, text="🔎 Buscar", font=FONT_SMALL, width=110,
+                      fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
+                      command=self._buscar_nombres).pack(side="left")
+        self._bn_salida = tk.Text(p, bg=BG_INPUT, fg=TEXT, relief="flat", bd=0,
+                                  font=("Consolas", 10), height=18, wrap="none",
+                                  state="disabled")
+        self._bn_salida.tag_configure("si", foreground=SUCCESS)
+        self._bn_salida.tag_configure("no", foreground=WARNING)
+        self._bn_salida.pack(fill="both", expand=True, padx=14, pady=(4, 12))
+
         # --- unidades ---
         p = subtab("💽  Unidades")
         self._uni_texto = ctk.CTkLabel(p, text="", font=("Consolas", 11),
@@ -1665,6 +1712,32 @@ class App(ctk.CTk):
             self._hash_salida.insert("end", "%s\n  %s\n\n"
                                      % (os.path.basename(ruta), h))
         self._hash_salida.configure(state="disabled")
+
+    def _buscar_nombres(self):
+        a = self._bn_a.get().strip()
+        b = self._bn_b.get().strip()
+        if not os.path.isdir(a) or not os.path.isdir(b):
+            messagebox.showinfo(APP_TITLE, "Elige las dos carpetas.")
+            return
+        filas = engine.buscar_nombres(a, b, self._bn_ext.get())
+        t = self._bn_salida
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        hallados = 0
+        for ruta, coincidencias in filas:
+            nombre = os.path.basename(ruta)
+            if coincidencias:
+                hallados += 1
+                t.insert("end", "SI ESTA   %-32s ->  %s\n"
+                         % (nombre, os.path.relpath(coincidencias[0], b)), "si")
+                for extra in coincidencias[1:4]:
+                    t.insert("end", "          %-32s     (tambien: %s)\n"
+                             % ("", os.path.relpath(extra, b)), "si")
+            else:
+                t.insert("end", "NO ESTA   %s\n" % nombre, "no")
+        t.insert("end", "\n%d de %d encontrados en %s\n"
+                 % (hallados, len(filas), b))
+        t.configure(state="disabled")
 
     def _refrescar_unidades(self):
         import shutil as _sh
