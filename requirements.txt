@@ -3,3 +3,4 @@ pillow>=10.0
 numpy>=1.26
 imageio-ffmpeg>=0.5   # modos Audio y Video
 send2trash>=1.8       # eliminar a la Papelera de reciclaje
+tkinterdnd2>=0.4      # arrastrar carpetas a Ubicacion

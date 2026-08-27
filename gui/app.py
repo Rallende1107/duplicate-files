@@ -138,6 +138,25 @@ class App(ctk.CTk):
             armar(f)
             self._secciones[nombre] = f
         self._cambiar_seccion("1 · Criterios")
+        self._habilitar_dnd()
+
+    def _habilitar_dnd(self):
+        """Arrastrar carpetas del Explorador a las listas de Ubicacion."""
+        try:
+            from tkinterdnd2 import DND_FILES, TkinterDnD
+            TkinterDnD._require(self)
+            for lb in (self._incluidas, self._excluidas):
+                lb.drop_target_register(DND_FILES)
+                lb.dnd_bind("<<Drop>>", lambda e, lb=lb: self._soltar(e, lb))
+        except Exception:
+            pass
+
+    def _soltar(self, event, lb):
+        for ruta in self.tk.splitlist(event.data):
+            if os.path.isdir(ruta):
+                ruta = os.path.normpath(ruta)
+                if ruta not in lb.get(0, "end"):
+                    lb.insert("end", ruta)
 
     def _cambiar_seccion(self, nombre):
         self._secciones[nombre].tkraise()
@@ -182,21 +201,41 @@ class App(ctk.CTk):
                      font=FONT_TITLE, text_color=ACCENT,
                      anchor="w").pack(fill="x", padx=14, pady=(10, 6))
         self._metodo_regular = tk.StringVar(value="sha")
-        for texto, valor in (
-                ("Contenido exacto  ·  SHA-256 con prefiltro por tamano "
-                 "(solo se hashea lo que comparte tamano)", "sha"),
-                ("Rapido, solo atributos  ·  mismo nombre y mismo tamano "
-                 "(no lee el contenido)", "atributos")):
-            rb = ctk.CTkRadioButton(p, text=texto, variable=self._metodo_regular,
-                                    value=valor, font=FONT_SMALL, text_color=TEXT,
-                                    fg_color=ACCENT)
-            rb.pack(anchor="w", padx=16, pady=4)
-            self._lockable.append(rb)
+        fila_ex = ctk.CTkFrame(p, fg_color="transparent")
+        fila_ex.pack(fill="x", padx=16, pady=4)
+        rb = ctk.CTkRadioButton(fila_ex, text="Contenido exacto  ·  Metodo de analisis:",
+                                variable=self._metodo_regular, value="sha",
+                                font=FONT_SMALL, text_color=TEXT, fg_color=ACCENT)
+        rb.pack(side="left", padx=(0, 6))
+        self._lockable.append(rb)
+        self._hash_metodo = tk.StringVar(value="SHA-256")
+        m = ctk.CTkOptionMenu(
+            fila_ex, values=["Byte-a-Byte", "SHA-256", "MD5", "SHA-1",
+                             "SHA-512", "Blake2b", "CRC32"],
+            variable=self._hash_metodo, font=FONT_SMALL, width=130,
+            fg_color=BG_INPUT, button_color=BG_OVERLAY,
+            button_hover_color=ACCENT, dropdown_fg_color=BG_INPUT,
+            text_color=TEXT)
+        m.pack(side="left")
+        self._lockable.append(m)
+        ctk.CTkLabel(fila_ex, text="  (prefiltro por tamano: solo se analiza lo que coincide)",
+                     font=("Segoe UI", 10), text_color=SUBTEXT).pack(side="left")
+        rb = ctk.CTkRadioButton(p, text="Rapido, solo atributos  ·  mismo nombre y "
+                                        "mismo tamano (no lee el contenido)",
+                                variable=self._metodo_regular, value="atributos",
+                                font=FONT_SMALL, text_color=TEXT, fg_color=ACCENT)
+        rb.pack(anchor="w", padx=16, pady=4)
+        self._lockable.append(rb)
+        ctk.CTkLabel(
+            p, text="  Los mismos metodos de Duplicate Cleaner Pro. Byte-a-Byte ademas\n"
+                    "  VERIFICA cada grupo comparando los bytes reales, no solo el hash.",
+            font=("Consolas", 10), text_color=SUBTEXT, anchor="w",
+            justify="left").pack(fill="x", padx=14, pady=(4, 10))
 
         # --- Imagen ---
         p = ctk.CTkFrame(marco, fg_color="transparent")
         self._paneles_modo["Imagen"] = p
-        ctk.CTkLabel(p, text="Modo de imagen  ·  duplicados VISUALES (nuestro punto fuerte)",
+        ctk.CTkLabel(p, text="Modo de imagen  ·  NUESTRO metodo VISUAL (esto no lo tiene DCP)",
                      font=FONT_TITLE, text_color=ACCENT,
                      anchor="w").pack(fill="x", padx=14, pady=(10, 6))
         fila = ctk.CTkFrame(p, fg_color="transparent")
@@ -283,6 +322,71 @@ class App(ctk.CTk):
         m.pack(side="left")
         self._lockable.append(m)
 
+        # --- Mas opciones de busqueda + Filtros (los bloques de DCP) ---
+        extra = ctk.CTkFrame(derecha, fg_color="transparent")
+        extra.grid(row=2, column=0, sticky="new", pady=(8, 0))
+        extra.columnconfigure(0, weight=3)
+        extra.columnconfigure(1, weight=2)
+
+        mas = ctk.CTkFrame(extra, fg_color=BG_SURFACE, corner_radius=8)
+        mas.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        ctk.CTkLabel(mas, text="Mas opciones de busqueda  ·  condiciones extra "
+                               "para que dos archivos sean duplicados",
+                     font=FONT_SMALL, text_color=ACCENT,
+                     anchor="w").pack(fill="x", padx=12, pady=(8, 4))
+        self._op_nombre = tk.BooleanVar(value=False)
+        self._op_ext = tk.BooleanVar(value=False)
+        self._op_fecha = tk.BooleanVar(value=False)
+        self._op_carpeta = tk.BooleanVar(value=False)
+        for texto, var in (
+                ('Mismo nombre de archivo  (ignora " - copia" y "(2)")', self._op_nombre),
+                ("Misma extension", self._op_ext),
+                ("Misma fecha de modificacion (solo dia)", self._op_fecha),
+                ("Ignorar grupos duplicados dentro de la misma carpeta", self._op_carpeta)):
+            c = ctk.CTkCheckBox(mas, text=texto, variable=var, font=FONT_SMALL,
+                                text_color=TEXT, fg_color=ACCENT,
+                                hover_color=ACCENT, checkmark_color=BG_BASE)
+            c.pack(anchor="w", padx=14, pady=3)
+            self._lockable.append(c)
+        ctk.CTkLabel(mas, text="", font=("Segoe UI", 2)).pack()
+
+        filtros = ctk.CTkFrame(extra, fg_color=BG_SURFACE, corner_radius=8)
+        filtros.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        ctk.CTkLabel(filtros, text="Filtros de busqueda", font=FONT_SMALL,
+                     text_color=ACCENT, anchor="w").pack(fill="x", padx=12,
+                                                         pady=(8, 4))
+        fila = ctk.CTkFrame(filtros, fg_color="transparent")
+        fila.pack(fill="x", padx=12, pady=2)
+        ctk.CTkLabel(fila, text="Extensiones:", font=FONT_SMALL,
+                     text_color=TEXT).pack(side="left", padx=(0, 6))
+        self._f_exts = tk.StringVar(value="")
+        e = ctk.CTkEntry(fila, textvariable=self._f_exts, font=FONT_SMALL,
+                         fg_color=BG_INPUT, border_color=BG_OVERLAY,
+                         placeholder_text="vacio = todas (ej: webp,png)",
+                         text_color=TEXT)
+        e.pack(side="left", fill="x", expand=True)
+        self._lockable.append(e)
+        fila2 = ctk.CTkFrame(filtros, fg_color="transparent")
+        fila2.pack(fill="x", padx=12, pady=(4, 8))
+        ctk.CTkLabel(fila2, text="Tamano entre", font=FONT_SMALL,
+                     text_color=TEXT).pack(side="left", padx=(0, 4))
+        self._f_min = tk.StringVar(value="0")
+        e = ctk.CTkEntry(fila2, textvariable=self._f_min, width=70,
+                         font=FONT_SMALL, fg_color=BG_INPUT,
+                         border_color=BG_OVERLAY, text_color=TEXT)
+        e.pack(side="left")
+        self._lockable.append(e)
+        ctk.CTkLabel(fila2, text=" y ", font=FONT_SMALL,
+                     text_color=TEXT).pack(side="left")
+        self._f_max = tk.StringVar(value="0")
+        e = ctk.CTkEntry(fila2, textvariable=self._f_max, width=70,
+                         font=FONT_SMALL, fg_color=BG_INPUT,
+                         border_color=BG_OVERLAY, text_color=TEXT)
+        e.pack(side="left")
+        self._lockable.append(e)
+        ctk.CTkLabel(fila2, text=" KB   (0 = sin limite)", font=FONT_SMALL,
+                     text_color=SUBTEXT).pack(side="left")
+
         if not media.HAY_FFMPEG:
             for modo in ("Audio", "Video"):
                 self._botones_modo[modo].configure(
@@ -319,7 +423,8 @@ class App(ctk.CTk):
             fila.pack(fill="x", padx=12, pady=(0, 10))
             return marco, lb, fila
 
-        marco_i, self._incluidas, fila_i = lista(raiz, "Rutas de busqueda  ·  INCLUIDAS", SUCCESS)
+        marco_i, self._incluidas, fila_i = lista(
+            raiz, "Rutas INCLUIDAS  ·  arrastra carpetas aqui", SUCCESS)
         marco_i.grid(row=0, column=0, sticky="nsew", padx=(12, 6), pady=10)
         b = ctk.CTkButton(fila_i, text="Agregar carpeta…", font=FONT_SMALL,
                           fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
@@ -332,7 +437,8 @@ class App(ctk.CTk):
         b.pack(side="left")
         self._lockable.append(b)
 
-        marco_e, self._excluidas, fila_e = lista(raiz, "Rutas EXCLUIDAS (no se entra en ellas)", ERROR)
+        marco_e, self._excluidas, fila_e = lista(
+            raiz, "Rutas EXCLUIDAS  ·  arrastra carpetas aqui", ERROR)
         marco_e.grid(row=0, column=1, sticky="nsew", padx=(6, 12), pady=10)
         b = ctk.CTkButton(fila_e, text="Agregar carpeta…", font=FONT_SMALL,
                           fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
@@ -411,7 +517,8 @@ class App(ctk.CTk):
     def _refrescar_resumen(self):
         roots = list(self._incluidas.get(0, "end"))
         detalle = {
-            "Regular": "contenido exacto SHA-256" if self._metodo_regular.get() == "sha"
+            "Regular": ("contenido exacto, %s" % self._hash_metodo.get())
+                       if self._metodo_regular.get() == "sha"
                        else "rapido por atributos",
             "Imagen": "%s%s" % (self._nivel_imagen.get(),
                                 "  + girado/volteado" if self._rotaciones.get() else ""),
@@ -464,12 +571,33 @@ class App(ctk.CTk):
                                            "'2 · Ubicacion'.")
             return
         excludes = list(self._excluidas.get(0, "end"))
+
+        def kb(var):
+            try:
+                return max(0, int(float(var.get().replace(",", ".")))) * 1024
+            except ValueError:
+                return 0
+
+        exts_txt = self._f_exts.get().strip()
+        filtros = {
+            "exts": {"." + e.strip().lower().lstrip(".")
+                     for e in exts_txt.split(",") if e.strip()} or None,
+            "min_bytes": kb(self._f_min),
+            "max_bytes": kb(self._f_max) or None,
+        }
+        opciones = {
+            "mismo_nombre": self._op_nombre.get(),
+            "misma_ext": self._op_ext.get(),
+            "misma_fecha": self._op_fecha.get(),
+            "ignorar_misma_carpeta": self._op_carpeta.get(),
+        }
         cfg = {
             "roots": roots,
             "recursive": self._recursivo.get(),
             "keep": _PREFERENCIAS[self._preferencia.get()],
             "prefer": "",
             "excludes": excludes,
+            "filtros": filtros,
         }
         modo = self._modo
         if modo == "Imagen":
@@ -479,7 +607,11 @@ class App(ctk.CTk):
                        excludes=[re.escape(e) for e in excludes])
             funcion = engine.buscar
         elif modo == "Regular":
-            cfg.update(metodo_regular=self._metodo_regular.get())
+            mapa_hash = {"Byte-a-Byte": "byte", "SHA-256": "sha256",
+                         "MD5": "md5", "SHA-1": "sha1", "SHA-512": "sha512",
+                         "Blake2b": "blake2b", "CRC32": "crc32"}
+            cfg.update(metodo_regular=self._metodo_regular.get(),
+                       hash_metodo=mapa_hash[self._hash_metodo.get()])
             funcion = engine.buscar_regular
         elif modo == "Audio":
             cfg.update(audio_segundos=_ALCANCE_AUDIO[self._alcance_audio.get()])
@@ -500,6 +632,8 @@ class App(ctk.CTk):
             t0 = time.time()
             try:
                 res = funcion(cfg, self._log, self._progreso, self._cancel)
+                if res is not None:
+                    res = engine.refinar(res, opciones, cfg["keep"])
             except Exception as e:
                 self._log("error", "Error inesperado: %s" % e)
                 res = None

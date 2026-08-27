@@ -116,7 +116,8 @@ def buscar(cfg, log, progress, cancel):
     # ---------- 1) escanear ----------
     recs = imgdupe.scan(cfg["roots"], cfg["recursive"], cfg["min_bytes"],
                         cfg["excludes"])
-    log("info", "Imagenes  : %d encontradas" % len(recs))
+    recs = aplicar_filtros(recs, cfg.get("filtros"))
+    log("info", "Imagenes  : %d encontradas (tras filtros)" % len(recs))
     if len(recs) < 2:
         log("warning", "No hay suficientes imagenes para comparar.")
         return dict(groups=[], keepers=[], scores={}, bad=[], total=len(recs))
@@ -213,36 +214,160 @@ def buscar(cfg, log, progress, cancel):
 
 
 # ==================================================================
-#  Modo REGULAR: cualquier archivo, contenido exacto o atributos
+#  Mas opciones y Filtros de busqueda (los bloques de DCP)
 # ==================================================================
+
+import re as _re
+
+# " - copia", " - copia (2)", "(3)", "_copia"... al final del nombre
+_RE_COPIA = _re.compile(r"(\s*[-_]?\s*copia(\s*\(\d+\))?|\s*\(\d+\)|\s*[-_]\s*copy)$",
+                        _re.I)
+
+
+def _nombre_sin_copia(nombre):
+    base = os.path.splitext(nombre)[0]
+    previo = None
+    while previo != base:
+        previo = base
+        base = _RE_COPIA.sub("", base).strip()
+    return base.lower()
+
+
+def aplicar_filtros(archivos, filtros):
+    """Filtros de busqueda: extensiones, tamano minimo/maximo (bytes)."""
+    if not filtros:
+        return archivos
+    exts = filtros.get("exts")            # set de ".ext" o None = todas
+    mn = filtros.get("min_bytes", 0)
+    mx = filtros.get("max_bytes")         # None = sin limite
+    out = []
+    for a in archivos:
+        if exts and os.path.splitext(a.path)[1].lower() not in exts:
+            continue
+        if a.size < mn:
+            continue
+        if mx and a.size > mx:
+            continue
+        out.append(a)
+    return out
+
+
+def refinar(res, opciones, keep, prefer=""):
+    """Mas opciones de busqueda: exige condiciones adicionales dentro de
+    cada grupo (mismo nombre ignorando ' - copia', misma extension, misma
+    fecha) y puede descartar grupos que viven en una sola carpeta."""
+    if not opciones or not res or res.get("groups") is None:
+        return res
+
+    exigir = [o for o in ("mismo_nombre", "misma_ext", "misma_fecha")
+              if opciones.get(o)]
+
+    def clave(r):
+        k = []
+        if "mismo_nombre" in exigir:
+            k.append(_nombre_sin_copia(r.name))
+        if "misma_ext" in exigir:
+            k.append(os.path.splitext(r.path)[1].lower())
+        if "misma_fecha" in exigir:
+            k.append(time.strftime("%Y-%m-%d", time.localtime(r.mtime)))
+        return tuple(k)
+
+    nuevos = []
+    for g in res["groups"]:
+        partes = [g]
+        if exigir:
+            sub = defaultdict(list)
+            for r in g:
+                sub[clave(r)].append(r)
+            partes = [s for s in sub.values() if len(s) > 1]
+        for s in partes:
+            if opciones.get("ignorar_misma_carpeta") and \
+                    len({os.path.dirname(r.path) for r in s}) == 1:
+                continue
+            nuevos.append(sorted(s, key=lambda r: r.path.lower()))
+    nuevos.sort(key=lambda g: -sum(r.size for r in g))
+    prefer_re = _re.compile(prefer, _re.I) if prefer else None
+    res["groups"] = nuevos
+    res["keepers"] = [imgdupe.pick_keeper(g, keep, prefer_re) for g in nuevos]
+    return res
+
+
+# ==================================================================
+#  Modo REGULAR: cualquier archivo, contenido exacto o atributos
+#  Metodos de analisis identicos a Duplicate Cleaner Pro.
+# ==================================================================
+
+METODOS_HASH = ("byte", "sha256", "md5", "sha1", "sha512", "blake2b", "crc32")
+
+
+def _hash_archivo(path, metodo):
+    import hashlib
+    import zlib
+    if metodo == "crc32":
+        c = 0
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                c = zlib.crc32(chunk, c)
+        return "%08x" % (c & 0xFFFFFFFF)
+    h = hashlib.new("sha256" if metodo == "byte" else metodo)
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
 
 def buscar_regular(cfg, log, progress, cancel):
     archivos = listar_todo(cfg["roots"], cfg["recursive"], None, 1,
                            cfg["excludes"])
-    log("info", "Archivos  : %d encontrados" % len(archivos))
+    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
+    log("info", "Archivos  : %d encontrados (tras filtros)" % len(archivos))
     if cfg.get("metodo_regular") == "atributos":
         log("info", "Metodo    : rapido, solo atributos (nombre + tamano)")
         claves = {a.path: (a.name.lower(), a.size) for a in archivos}
         return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
 
-    log("info", "Metodo    : contenido exacto (SHA-256, con prefiltro por tamano)")
+    metodo = cfg.get("hash_metodo", "sha256")
+    nombre_metodo = ("Byte-a-Byte (hash + verificacion)" if metodo == "byte"
+                     else metodo.upper())
+    log("info", "Metodo    : contenido exacto, %s (con prefiltro por tamano)"
+        % nombre_metodo)
     por_tam = defaultdict(list)
     for a in archivos:
         por_tam[a.size].append(a)
     candidatos = [a for lst in por_tam.values() if len(lst) > 1 for a in lst]
-    log("info", "  %d comparten tamano con otro -> se hashean solo esos"
+    log("info", "  %d comparten tamano con otro -> se analizan solo esos"
         % len(candidatos))
     claves = {}
     for i, a in enumerate(candidatos, 1):
         if cancel.is_set():
             return None
         try:
-            claves[a.path] = imgdupe.sha256(a.path)
+            claves[a.path] = _hash_archivo(a.path, metodo)
         except OSError:
             claves[a.path] = None
         if i % 5 == 0 or i == len(candidatos):
-            progress(i, len(candidatos), "Calculando SHA-256")
-    return _agrupar_por_clave(candidatos, claves, cfg, len(archivos))
+            progress(i, len(candidatos), "Calculando " + nombre_metodo)
+
+    res = _agrupar_por_clave(candidatos, claves, cfg, len(archivos))
+
+    if metodo == "byte" and res["groups"]:
+        # verificacion real byte a byte dentro de cada grupo
+        import filecmp
+        verificados = []
+        for g in res["groups"]:
+            if cancel.is_set():
+                return None
+            ref = g[0]
+            iguales = [ref] + [r for r in g[1:]
+                               if filecmp.cmp(ref.path, r.path, shallow=False)]
+            if len(iguales) > 1:
+                verificados.append(iguales)
+        res["groups"] = verificados
+        res["keepers"] = [imgdupe.pick_keeper(g, cfg["keep"], None)
+                          for g in verificados]
+        log("info", "  verificacion byte a byte: %d grupo(s) confirmados"
+            % len(verificados))
+    return res
 
 
 # ==================================================================
@@ -252,6 +377,7 @@ def buscar_regular(cfg, log, progress, cancel):
 def buscar_audio(cfg, log, progress, cancel):
     archivos = listar_todo(cfg["roots"], cfg["recursive"], media.EXTS_AUDIO,
                            1, cfg["excludes"])
+    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     segundos = cfg.get("audio_segundos")      # None = completo
     log("info", "Audio     : %d archivos  |  compara %s (ignora tags y caratulas)"
         % (len(archivos), "los primeros %d s" % segundos if segundos
@@ -272,6 +398,7 @@ def buscar_audio(cfg, log, progress, cancel):
 def buscar_video(cfg, log, progress, cancel):
     archivos = listar_todo(cfg["roots"], cfg["recursive"], media.EXTS_VIDEO,
                            1, cfg["excludes"])
+    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     metodo = cfg.get("video_metodo", "va")    # "va" | "v" | "thumbs"
     log("info", "Video     : %d archivos  |  metodo %s"
         % (len(archivos),
