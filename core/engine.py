@@ -43,12 +43,19 @@ class Archivo:
         return 0
 
 
-def listar_todo(roots, recursive, exts, min_bytes, excluir_dirs):
-    """Lista archivos bajo roots. exts=None acepta cualquier archivo."""
+def _rutas_de(cfg):
+    """[(ruta, recursive)] — soporta subcarpetas por fila (tabla DCP)."""
+    if cfg.get("rutas"):
+        return list(cfg["rutas"])
+    return [(r, cfg.get("recursive", True)) for r in cfg["roots"]]
+
+
+def listar_todo(rutas, exts, min_bytes, excluir_dirs):
+    """Lista archivos. rutas: [(root, recursive)]. exts=None = cualquiera."""
     excl = [os.path.normcase(os.path.abspath(d)) + os.sep for d in excluir_dirs]
     vistos = set()
     out = []
-    for root in roots:
+    for root, recursive in rutas:
         root = os.path.abspath(root)
         walker = os.walk(root) if recursive else \
             [(root, [], os.listdir(root) if os.path.isdir(root) else [])]
@@ -113,9 +120,16 @@ def buscar(cfg, log, progress, cancel):
            "  +rotaciones/espejos" if cfg["rotations"] else ""))
     log("info", "  " + prof["desc"])
 
-    # ---------- 1) escanear ----------
-    recs = imgdupe.scan(cfg["roots"], cfg["recursive"], cfg["min_bytes"],
-                        cfg["excludes"])
+    # ---------- 1) escanear (con subcarpetas por ruta) ----------
+    recs = []
+    vistos = set()
+    for root, recursive in _rutas_de(cfg):
+        for r in imgdupe.scan([root], recursive, cfg["min_bytes"],
+                              cfg["excludes"]):
+            clave = os.path.normcase(r.path)
+            if clave not in vistos:
+                vistos.add(clave)
+                recs.append(r)
     recs = aplicar_filtros(recs, cfg.get("filtros"))
     log("info", "Imagenes  : %d encontradas (tras filtros)" % len(recs))
     if len(recs) < 2:
@@ -317,8 +331,7 @@ def _hash_archivo(path, metodo):
 
 
 def buscar_regular(cfg, log, progress, cancel):
-    archivos = listar_todo(cfg["roots"], cfg["recursive"], None, 1,
-                           cfg["excludes"])
+    archivos = listar_todo(_rutas_de(cfg), None, 1, cfg["excludes"])
     archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     log("info", "Archivos  : %d encontrados (tras filtros)" % len(archivos))
     if cfg.get("metodo_regular") == "atributos":
@@ -375,8 +388,7 @@ def buscar_regular(cfg, log, progress, cancel):
 # ==================================================================
 
 def buscar_audio(cfg, log, progress, cancel):
-    archivos = listar_todo(cfg["roots"], cfg["recursive"], media.EXTS_AUDIO,
-                           1, cfg["excludes"])
+    archivos = listar_todo(_rutas_de(cfg), media.EXTS_AUDIO, 1, cfg["excludes"])
     archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     segundos = cfg.get("audio_segundos")      # None = completo
     log("info", "Audio     : %d archivos  |  compara %s (ignora tags y caratulas)"
@@ -396,8 +408,7 @@ def buscar_audio(cfg, log, progress, cancel):
 # ==================================================================
 
 def buscar_video(cfg, log, progress, cancel):
-    archivos = listar_todo(cfg["roots"], cfg["recursive"], media.EXTS_VIDEO,
-                           1, cfg["excludes"])
+    archivos = listar_todo(_rutas_de(cfg), media.EXTS_VIDEO, 1, cfg["excludes"])
     archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     metodo = cfg.get("video_metodo", "va")    # "va" | "v" | "thumbs"
     log("info", "Video     : %d archivos  |  metodo %s"

@@ -86,6 +86,7 @@ class App(ctk.CTk):
         self._cancel = threading.Event()
         self._resultado = None
         self._marcas = set()            # rutas marcadas para accion
+        self._dirs_protegidos = []      # carpetas cuyo contenido NUNCA se marca
         self._iid_info = {}
         self._modo = "Imagen"
         self._lockable = []
@@ -145,18 +146,15 @@ class App(ctk.CTk):
         try:
             from tkinterdnd2 import DND_FILES, TkinterDnD
             TkinterDnD._require(self)
-            for lb in (self._incluidas, self._excluidas):
-                lb.drop_target_register(DND_FILES)
-                lb.dnd_bind("<<Drop>>", lambda e, lb=lb: self._soltar(e, lb))
+            self._tabla_rutas.drop_target_register(DND_FILES)
+            self._tabla_rutas.dnd_bind("<<Drop>>", self._soltar)
         except Exception:
             pass
 
-    def _soltar(self, event, lb):
+    def _soltar(self, event):
         for ruta in self.tk.splitlist(event.data):
             if os.path.isdir(ruta):
-                ruta = os.path.normpath(ruta)
-                if ruta not in lb.get(0, "end"):
-                    lb.insert("end", ruta)
+                self._insertar_ruta(os.path.normpath(ruta))
 
     def _cambiar_seccion(self, nombre):
         self._secciones[nombre].tkraise()
@@ -408,69 +406,108 @@ class App(ctk.CTk):
     # ==================================================================
     def _armar_ubicacion(self, raiz):
         raiz.columnconfigure(0, weight=1)
-        raiz.columnconfigure(1, weight=1)
+        raiz.rowconfigure(0, weight=1)
 
-        def lista(parent, titulo, color):
-            marco = ctk.CTkFrame(parent, fg_color=BG_SURFACE, corner_radius=8)
-            ctk.CTkLabel(marco, text=titulo, font=FONT_SMALL,
-                         text_color=color, anchor="w").pack(fill="x", padx=12,
-                                                            pady=(8, 2))
-            lb = tk.Listbox(marco, height=8, bg=BG_INPUT, fg=TEXT, relief="flat",
-                            bd=0, font=("Segoe UI", 10), selectbackground=ACCENT,
-                            selectforeground=BG_BASE, highlightthickness=0)
-            lb.pack(fill="both", expand=True, padx=12, pady=(0, 6))
-            fila = ctk.CTkFrame(marco, fg_color="transparent")
-            fila.pack(fill="x", padx=12, pady=(0, 10))
-            return marco, lb, fila
+        # self._rutas: [{ruta, incluido, protegido, sub}] — como la tabla de DCP
+        self._rutas = []
 
-        marco_i, self._incluidas, fila_i = lista(
-            raiz, "Rutas INCLUIDAS  ·  arrastra carpetas aqui", SUCCESS)
-        marco_i.grid(row=0, column=0, sticky="nsew", padx=(12, 6), pady=10)
-        b = ctk.CTkButton(fila_i, text="Agregar carpeta…", font=FONT_SMALL,
-                          fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
-                          command=lambda: self._agregar_a(self._incluidas))
-        b.pack(side="left", padx=(0, 6))
-        self._lockable.append(b)
-        b = ctk.CTkButton(fila_i, text="Quitar", font=FONT_SMALL, width=80,
-                          fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
-                          command=lambda: self._quitar_de(self._incluidas))
-        b.pack(side="left")
-        self._lockable.append(b)
+        marco = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8)
+        marco.grid(row=0, column=0, sticky="nsew", padx=12, pady=10)
+        marco.columnconfigure(0, weight=1)
+        marco.rowconfigure(1, weight=1)
+        ctk.CTkLabel(marco, text="Rutas de busqueda  ·  arrastra carpetas aqui  ·  "
+                                 "clic en una celda para alternarla",
+                     font=FONT_SMALL, text_color=ACCENT,
+                     anchor="w").grid(row=0, column=0, sticky="ew", padx=12,
+                                      pady=(8, 4))
 
-        marco_e, self._excluidas, fila_e = lista(
-            raiz, "Rutas EXCLUIDAS  ·  arrastra carpetas aqui", ERROR)
-        marco_e.grid(row=0, column=1, sticky="nsew", padx=(6, 12), pady=10)
-        b = ctk.CTkButton(fila_e, text="Agregar carpeta…", font=FONT_SMALL,
-                          fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
-                          command=lambda: self._agregar_a(self._excluidas))
-        b.pack(side="left", padx=(0, 6))
-        self._lockable.append(b)
-        b = ctk.CTkButton(fila_e, text="Quitar", font=FONT_SMALL, width=80,
-                          fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
-                          command=lambda: self._quitar_de(self._excluidas))
-        b.pack(side="left")
-        self._lockable.append(b)
+        self._tabla_rutas = ttk.Treeview(
+            marco, columns=("estado", "protegido", "sub"),
+            show="tree headings", selectmode="browse", style="Dup.Treeview")
+        self._tabla_rutas.heading("#0", text="Ruta de busqueda")
+        self._tabla_rutas.heading("estado", text="Estado")
+        self._tabla_rutas.heading("protegido", text="Protegido")
+        self._tabla_rutas.heading("sub", text="Subcarpetas")
+        self._tabla_rutas.column("#0", width=560, anchor="w", stretch=True)
+        for c in ("estado", "protegido", "sub"):
+            self._tabla_rutas.column(c, width=110, anchor="center", stretch=False)
+        self._tabla_rutas.grid(row=1, column=0, sticky="nsew", padx=(4, 0), pady=2)
+        vs = ttk.Scrollbar(marco, orient="vertical",
+                           command=self._tabla_rutas.yview)
+        self._tabla_rutas.configure(yscrollcommand=vs.set)
+        vs.grid(row=1, column=1, sticky="ns")
+        self._tabla_rutas.tag_configure("inc", foreground=TEXT)
+        self._tabla_rutas.tag_configure("exc", foreground=ERROR)
+        self._tabla_rutas.tag_configure("prot", foreground=WARNING)
+        self._tabla_rutas.bind("<Button-1>", self._click_ruta)
 
-        opciones = ctk.CTkFrame(raiz, fg_color=BG_SURFACE, corner_radius=8)
-        opciones.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
-        self._recursivo = tk.BooleanVar(value=True)
-        c = ctk.CTkCheckBox(opciones, text="Analizar subcarpetas",
-                            variable=self._recursivo, font=FONT_SMALL,
-                            text_color=TEXT, fg_color=ACCENT, hover_color=ACCENT,
-                            checkmark_color=BG_BASE)
-        c.pack(side="left", padx=12, pady=8)
-        self._lockable.append(c)
+        fila = ctk.CTkFrame(marco, fg_color="transparent")
+        fila.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 10))
+        for texto, cmd, fg, tcol in (
+                ("Agregar carpeta…", self._agregar_ruta, ACCENT, BG_BASE),
+                ("Quitar seleccionada", self._quitar_ruta, BG_OVERLAY, TEXT),
+                ("Quitar todo", self._quitar_rutas, BG_OVERLAY, TEXT)):
+            b = ctk.CTkButton(fila, text=texto, font=FONT_SMALL,
+                              fg_color=fg, text_color=tcol,
+                              hover_color=ACCENT_HOV if fg == ACCENT else BG_INPUT,
+                              command=cmd)
+            b.pack(side="left", padx=(0, 6))
+            self._lockable.append(b)
+        ctk.CTkLabel(fila, text="Estado: Incluido = se analiza, Excluido = ni se mira   ·   "
+                                "Protegido: sus archivos NUNCA se marcan",
+                     font=("Segoe UI", 10), text_color=SUBTEXT).pack(side="left", padx=8)
 
-    def _agregar_a(self, lb):
+    def _agregar_ruta(self):
         c = filedialog.askdirectory(title="Elegir carpeta")
         if c:
-            c = os.path.normpath(c)
-            if c not in lb.get(0, "end"):
-                lb.insert("end", c)
+            self._insertar_ruta(os.path.normpath(c))
 
-    def _quitar_de(self, lb):
-        for i in reversed(lb.curselection()):
-            lb.delete(i)
+    def _insertar_ruta(self, ruta):
+        if any(r["ruta"] == ruta for r in self._rutas):
+            return
+        self._rutas.append({"ruta": ruta, "incluido": True,
+                            "protegido": False, "sub": True})
+        self._pintar_rutas()
+
+    def _quitar_ruta(self):
+        sel = self._tabla_rutas.selection()
+        if sel:
+            idx = int(sel[0])
+            del self._rutas[idx]
+            self._pintar_rutas()
+
+    def _quitar_rutas(self):
+        self._rutas = []
+        self._pintar_rutas()
+
+    def _pintar_rutas(self):
+        t = self._tabla_rutas
+        t.delete(*t.get_children())
+        for i, r in enumerate(self._rutas):
+            tag = "exc" if not r["incluido"] else ("prot" if r["protegido"] else "inc")
+            t.insert("", "end", iid=str(i), tags=(tag,),
+                     text=("🛡 " if r["protegido"] and r["incluido"] else "  ") + r["ruta"],
+                     values=("✓ Incluido" if r["incluido"] else "✕ Excluido",
+                             "Si 🛡" if r["protegido"] else "No",
+                             "Si" if r["sub"] else "No"))
+
+    def _click_ruta(self, ev):
+        iid = self._tabla_rutas.identify_row(ev.y)
+        col = self._tabla_rutas.identify_column(ev.x)
+        if not iid:
+            return
+        r = self._rutas[int(iid)]
+        if col == "#1":
+            r["incluido"] = not r["incluido"]
+        elif col == "#2":
+            r["protegido"] = not r["protegido"]
+        elif col == "#3":
+            r["sub"] = not r["sub"]
+        else:
+            return
+        self._pintar_rutas()
+        self._tabla_rutas.selection_set(iid)
+        return "break"
 
     # ==================================================================
     #  3) ANALIZAR
@@ -515,7 +552,7 @@ class App(ctk.CTk):
         self._btn_ver.grid(row=5, column=0)
 
     def _refrescar_resumen(self):
-        roots = list(self._incluidas.get(0, "end"))
+        roots = [r["ruta"] for r in self._rutas if r["incluido"]]
         detalle = {
             "Regular": ("contenido exacto, %s" % self._hash_metodo.get())
                        if self._metodo_regular.get() == "sha"
@@ -525,16 +562,16 @@ class App(ctk.CTk):
             "Audio": self._alcance_audio.get(),
             "Video": self._metodo_video.get(),
         }[self._modo]
+        n_exc = sum(1 for r in self._rutas if not r["incluido"])
+        n_prot = sum(1 for r in self._rutas if r["incluido"] and r["protegido"])
         self._resumen.configure(text=(
             "Modo        : %s  (%s)\n"
             "Incluidas   : %s\n"
-            "Excluidas   : %d ruta(s)\n"
-            "Subcarpetas : %s      Conservar: %s"
+            "Excluidas   : %d ruta(s)      Protegidas: %d ruta(s)\n"
+            "Conservar   : %s"
             % (self._modo, detalle,
                "\n              ".join(roots) if roots else "(ninguna: agrega en Ubicacion)",
-               self._excluidas.size(),
-               "si" if self._recursivo.get() else "no",
-               self._preferencia.get())))
+               n_exc, n_prot, self._preferencia.get())))
 
     def _cancelar(self):
         self._cancel.set()
@@ -565,12 +602,16 @@ class App(ctk.CTk):
         self.after(0, _set)
 
     def _analizar(self):
-        roots = list(self._incluidas.get(0, "end"))
+        incluidas = [r for r in self._rutas if r["incluido"]]
+        roots = [r["ruta"] for r in incluidas]
         if not roots:
-            messagebox.showinfo(APP_TITLE, "Agrega al menos una carpeta en "
+            messagebox.showinfo(APP_TITLE, "Agrega al menos una ruta Incluida en "
                                            "'2 · Ubicacion'.")
             return
-        excludes = list(self._excluidas.get(0, "end"))
+        excludes = [r["ruta"] for r in self._rutas if not r["incluido"]]
+        self._dirs_protegidos = [os.path.normcase(r["ruta"])
+                                 for r in incluidas if r["protegido"]]
+        rutas_rec = [(r["ruta"], r["sub"]) for r in incluidas]
 
         def kb(var):
             try:
@@ -593,7 +634,8 @@ class App(ctk.CTk):
         }
         cfg = {
             "roots": roots,
-            "recursive": self._recursivo.get(),
+            "rutas": rutas_rec,          # (ruta, subcarpetas) por fila
+            "recursive": True,
             "keep": _PREFERENCIAS[self._preferencia.get()],
             "prefer": "",
             "excludes": excludes,
@@ -764,6 +806,7 @@ class App(ctk.CTk):
         vs.grid(row=0, column=1, sticky="ns")
         self._tree.tag_configure("grupo", foreground=ACCENT)
         self._tree.tag_configure("normal", foreground=TEXT)
+        self._tree.tag_configure("protegido", foreground=SUCCESS)
         self._tree.tag_configure("marcado", foreground=WARNING,
                                  font=("Segoe UI", 10, "overstrike"))
         self._tree.bind("<Button-1>", self._click_tree)
@@ -845,8 +888,22 @@ class App(ctk.CTk):
             return "%dx%d" % (r.w, r.h)
         return getattr(r, "extra", "")
 
+    def _es_protegido(self, path):
+        p = os.path.normcase(path)
+        return any(p.startswith(d + os.sep) or os.path.dirname(p) == d
+                   for d in self._dirs_protegidos)
+
+    def _sanear_marcas(self):
+        """Quita marcas de rutas protegidas y garantiza que ningun grupo
+        quede con todos sus archivos marcados."""
+        self._marcas = {p for p in self._marcas if not self._es_protegido(p)}
+        self._proteger()
+
     def _refrescar_fila(self, iid):
         gi, r = self._iid_info[iid]
+        if self._es_protegido(r.path):
+            self._tree.item(iid, text="🛡  " + r.name, tags=("protegido",))
+            return
         marcado = r.path in self._marcas
         self._tree.item(iid, text=("☒  " if marcado else "☐  ") + r.name,
                         tags=("marcado" if marcado else "normal",))
@@ -886,6 +943,7 @@ class App(ctk.CTk):
                     self._marcas.discard(r.path)
                 else:
                     self._marcas.add(r.path)
+        self._sanear_marcas()
         self._refrescar_todo()
 
     def _marcar_por_texto(self):
@@ -896,7 +954,7 @@ class App(ctk.CTk):
             for r in g:
                 if t in r.name.lower():
                     self._marcas.add(r.path)
-        self._proteger()
+        self._sanear_marcas()
         self._refrescar_todo()
 
     def _marcar_por_carpeta(self):
@@ -907,7 +965,7 @@ class App(ctk.CTk):
             for r in g:
                 if os.path.dirname(r.path) == c:
                     self._marcas.add(r.path)
-        self._proteger()
+        self._sanear_marcas()
         self._refrescar_todo()
 
     def _desmarcar_todo(self):
@@ -919,7 +977,7 @@ class App(ctk.CTk):
             return
         todas = {r.path for g in self._resultado["groups"] for r in g}
         self._marcas = todas - self._marcas
-        self._proteger()
+        self._sanear_marcas()
         self._refrescar_todo()
 
     # ------------------------------------------------------------------
@@ -942,11 +1000,16 @@ class App(ctk.CTk):
 
     def _toggle(self, iid):
         _gi, r = self._iid_info[iid]
+        if self._es_protegido(r.path):
+            self._contador.configure(
+                text="🛡 Ese archivo esta en una ruta PROTEGIDA: no se puede marcar.",
+                text_color=WARNING)
+            return
         if r.path in self._marcas:
             self._marcas.discard(r.path)
         else:
             self._marcas.add(r.path)
-            self._proteger()
+            self._sanear_marcas()
         self._refrescar_todo()
 
     def _al_seleccionar(self, _ev=None):
@@ -1112,7 +1175,7 @@ class App(ctk.CTk):
         try:
             imgdupe.write_html(destino, res["groups"], res["keepers"],
                                res["scores"], stats,
-                               list(self._incluidas.get(0, "end")))
+                               [r["ruta"] for r in self._rutas if r["incluido"]])
             webbrowser.open("file:///" + destino.replace("\\", "/"))
         except Exception as e:
             self._log("error", "No se pudo escribir el informe: %s" % e)
