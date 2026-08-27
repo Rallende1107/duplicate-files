@@ -13,6 +13,85 @@ from collections import defaultdict
 from pathlib import Path
 
 import imgdupe
+from core import media
+
+
+class Archivo:
+    """Registro minimo para los modos no-imagen (compatible con las
+    reglas de conservacion de imgdupe: pixels/name/mtime_ns/size/path)."""
+
+    __slots__ = ("path", "size", "mtime_ns", "w", "h", "extra")
+
+    def __init__(self, path, size, mtime_ns, extra=""):
+        self.path = path
+        self.size = size
+        self.mtime_ns = mtime_ns
+        self.w = 0
+        self.h = 0
+        self.extra = extra          # texto informativo (duracion, hash...)
+
+    @property
+    def name(self):
+        return os.path.basename(self.path)
+
+    @property
+    def mtime(self):
+        return self.mtime_ns / 1e9
+
+    @property
+    def pixels(self):
+        return 0
+
+
+def listar_todo(roots, recursive, exts, min_bytes, excluir_dirs):
+    """Lista archivos bajo roots. exts=None acepta cualquier archivo."""
+    excl = [os.path.normcase(os.path.abspath(d)) + os.sep for d in excluir_dirs]
+    vistos = set()
+    out = []
+    for root in roots:
+        root = os.path.abspath(root)
+        walker = os.walk(root) if recursive else \
+            [(root, [], os.listdir(root) if os.path.isdir(root) else [])]
+        for d, _dirs, files in walker:
+            actual = os.path.normcase(os.path.abspath(d)) + os.sep
+            if any(actual.startswith(e) for e in excl):
+                continue
+            for fn in files:
+                if exts is not None and os.path.splitext(fn)[1].lower() not in exts:
+                    continue
+                p = os.path.join(d, fn)
+                clave = os.path.normcase(os.path.abspath(p))
+                if clave in vistos:
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                if st.st_size < min_bytes:
+                    continue
+                vistos.add(clave)
+                out.append(Archivo(os.path.abspath(p), st.st_size, st.st_mtime_ns))
+    return sorted(out, key=lambda a: a.path.lower())
+
+
+def _agrupar_por_clave(archivos, claves, cfg, total_analizados):
+    """claves: dict path->hash (None = ilegible). Devuelve dict resultado."""
+    import re
+    grupos_por_clave = defaultdict(list)
+    bad = []
+    for a in archivos:
+        k = claves.get(a.path)
+        if k is None:
+            bad.append(a)
+        else:
+            grupos_por_clave[k].append(a)
+    groups = [sorted(g, key=lambda r: r.path.lower())
+              for g in grupos_por_clave.values() if len(g) > 1]
+    groups.sort(key=lambda g: -sum(r.size for r in g))
+    prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
+    keepers = [imgdupe.pick_keeper(g, cfg["keep"], prefer_re) for g in groups]
+    return dict(groups=groups, keepers=keepers, scores={}, bad=bad,
+                total=total_analizados)
 
 
 def buscar(cfg, log, progress, cancel):
@@ -134,6 +213,119 @@ def buscar(cfg, log, progress, cancel):
 
 
 # ==================================================================
+#  Modo REGULAR: cualquier archivo, contenido exacto o atributos
+# ==================================================================
+
+def buscar_regular(cfg, log, progress, cancel):
+    archivos = listar_todo(cfg["roots"], cfg["recursive"], None, 1,
+                           cfg["excludes"])
+    log("info", "Archivos  : %d encontrados" % len(archivos))
+    if cfg.get("metodo_regular") == "atributos":
+        log("info", "Metodo    : rapido, solo atributos (nombre + tamano)")
+        claves = {a.path: (a.name.lower(), a.size) for a in archivos}
+        return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
+
+    log("info", "Metodo    : contenido exacto (SHA-256, con prefiltro por tamano)")
+    por_tam = defaultdict(list)
+    for a in archivos:
+        por_tam[a.size].append(a)
+    candidatos = [a for lst in por_tam.values() if len(lst) > 1 for a in lst]
+    log("info", "  %d comparten tamano con otro -> se hashean solo esos"
+        % len(candidatos))
+    claves = {}
+    for i, a in enumerate(candidatos, 1):
+        if cancel.is_set():
+            return None
+        try:
+            claves[a.path] = imgdupe.sha256(a.path)
+        except OSError:
+            claves[a.path] = None
+        if i % 5 == 0 or i == len(candidatos):
+            progress(i, len(candidatos), "Calculando SHA-256")
+    return _agrupar_por_clave(candidatos, claves, cfg, len(archivos))
+
+
+# ==================================================================
+#  Modo AUDIO: compara el audio DECODIFICADO (ignora tags y contenedor)
+# ==================================================================
+
+def buscar_audio(cfg, log, progress, cancel):
+    archivos = listar_todo(cfg["roots"], cfg["recursive"], media.EXTS_AUDIO,
+                           1, cfg["excludes"])
+    segundos = cfg.get("audio_segundos")      # None = completo
+    log("info", "Audio     : %d archivos  |  compara %s (ignora tags y caratulas)"
+        % (len(archivos), "los primeros %d s" % segundos if segundos
+           else "el archivo completo"))
+    claves = {}
+    for i, a in enumerate(archivos, 1):
+        if cancel.is_set():
+            return None
+        claves[a.path] = media.md5_audio(a.path, segundos)
+        progress(i, len(archivos), "Decodificando audio")
+    return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
+
+
+# ==================================================================
+#  Modo VIDEO: hash de streams o miniaturas perceptuales
+# ==================================================================
+
+def buscar_video(cfg, log, progress, cancel):
+    archivos = listar_todo(cfg["roots"], cfg["recursive"], media.EXTS_VIDEO,
+                           1, cfg["excludes"])
+    metodo = cfg.get("video_metodo", "va")    # "va" | "v" | "thumbs"
+    log("info", "Video     : %d archivos  |  metodo %s"
+        % (len(archivos),
+           {"va": "hash Video+Audio (mismo stream, otro contenedor)",
+            "v": "hash solo Video (ignora la pista de audio)",
+            "thumbs": "miniaturas perceptuales (recodificados)"}[metodo]))
+
+    if metodo in ("va", "v"):
+        claves = {}
+        for i, a in enumerate(archivos, 1):
+            if cancel.is_set():
+                return None
+            claves[a.path] = media.md5_streams(a.path, incluir_audio=(metodo == "va"))
+            progress(i, len(archivos), "Hasheando streams")
+        return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
+
+    # miniaturas: pHash de 3 fotogramas + agrupacion por cercania
+    import re
+    datos = []
+    bad = []
+    for i, a in enumerate(archivos, 1):
+        if cancel.is_set():
+            return None
+        dur = media.duracion(a.path)
+        ph = media.miniaturas_phash(a.path, dur) if dur else None
+        if ph is None:
+            bad.append(a)
+        else:
+            a.extra = "%.0fs" % dur
+            datos.append((a, dur, ph))
+        progress(i, len(archivos), "Extrayendo miniaturas")
+    dsu = imgdupe.DSU(len(datos))
+    for i in range(len(datos)):
+        for j in range(i + 1, len(datos)):
+            ai, di, hi = datos[i]
+            aj, dj, hj = datos[j]
+            if abs(di - dj) > 2.0:
+                continue
+            dist = sum(imgdupe.hamming(x, y) for x, y in zip(hi, hj)) / len(hi)
+            if dist <= 10:
+                dsu.union(i, j)
+    buckets = defaultdict(list)
+    for idx, (a, _d, _h) in enumerate(datos):
+        buckets[dsu.find(idx)].append(a)
+    groups = [sorted(g, key=lambda r: r.path.lower())
+              for g in buckets.values() if len(g) > 1]
+    groups.sort(key=lambda g: -sum(r.size for r in g))
+    prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
+    keepers = [imgdupe.pick_keeper(g, cfg["keep"], prefer_re) for g in groups]
+    return dict(groups=groups, keepers=keepers, scores={}, bad=bad,
+                total=len(archivos))
+
+
+# ==================================================================
 #  Acciones (formato de undo compatible con imgdupe --undo)
 # ==================================================================
 
@@ -167,18 +359,79 @@ def mover(victims, destino, log, progress, cancel):
     return len(registro), (str(ruta_undo) if ruta_undo else None)
 
 
-def borrar(victims, log, progress, cancel):
+def borrar(victims, log, progress, cancel, papelera=True):
+    """Borra los marcados. papelera=True los manda a la Papelera de
+    reciclaje (reversible desde Windows); si send2trash no esta o
+    papelera=False, borra definitivo."""
+    enviar = None
+    if papelera:
+        try:
+            from send2trash import send2trash as enviar
+        except ImportError:
+            log("warning", "send2trash no esta instalado: borrado DEFINITIVO. "
+                           "(pip install send2trash para usar la Papelera)")
     n = 0
     for i, r in enumerate(victims, 1):
         if cancel.is_set():
             break
         try:
-            os.remove(r.path)
+            if enviar:
+                enviar(r.path)
+            else:
+                os.remove(r.path)
             n += 1
-        except OSError as e:
+        except Exception as e:
             log("error", "  no se pudo borrar %s: %s" % (r.path, e))
-        progress(i, len(victims), "Borrando duplicados")
+        progress(i, len(victims), "Enviando a la Papelera" if enviar
+                 else "Borrando duplicados")
     return n
+
+
+def renombrar(victims, prefijo, sufijo, log, progress, cancel):
+    """Renombra los marcados en su misma carpeta: prefijo+nombre+sufijo.
+    Deja un _undo_*.json (mismo formato que mover). Devuelve (n, undo)."""
+    registro = []
+    for i, r in enumerate(victims, 1):
+        if cancel.is_set():
+            break
+        carpeta, nombre = os.path.split(r.path)
+        base, ext = os.path.splitext(nombre)
+        nuevo = os.path.join(carpeta, prefijo + base + sufijo + ext)
+        k = 2
+        while os.path.exists(nuevo):
+            nuevo = os.path.join(carpeta, "%s%s%s (%d)%s"
+                                 % (prefijo, base, sufijo, k, ext))
+            k += 1
+        try:
+            os.rename(r.path, nuevo)
+            registro.append({"from": r.path, "to": nuevo})
+        except OSError as e:
+            log("error", "  no se pudo renombrar %s: %s" % (r.path, e))
+        progress(i, len(victims), "Renombrando")
+    ruta_undo = None
+    if registro:
+        carpeta = os.path.dirname(registro[0]["to"])
+        ruta_undo = os.path.join(carpeta, "_undo_%s.json"
+                                 % time.strftime("%Y%m%d_%H%M%S"))
+        Path(ruta_undo).write_text(json.dumps(registro, indent=2,
+                                              ensure_ascii=False),
+                                   encoding="utf-8")
+    return len(registro), ruta_undo
+
+
+def exportar_csv(destino, groups, marcas):
+    """CSV con todos los grupos y el estado de marcado."""
+    import csv
+    with open(destino, "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh, delimiter=";")
+        w.writerow(["grupo", "marcado", "ruta", "bytes", "modificado", "detalle"])
+        for gi, g in enumerate(groups, 1):
+            for r in g:
+                w.writerow([gi, "SI" if r.path in marcas else "no", r.path,
+                            r.size,
+                            time.strftime("%Y-%m-%d %H:%M",
+                                          time.localtime(r.mtime)),
+                            getattr(r, "extra", "")])
 
 
 def deshacer(logfile, log, progress, cancel):

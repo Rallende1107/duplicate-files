@@ -24,24 +24,35 @@ python main.py
 El motor tambien funciona solo, por consola (`python imgdupe.py --help`,
 ver LEEME.md).
 
-## GUI (flujo Duplicate Cleaner Pro)
+## GUI v2 (flujo Duplicate Cleaner Pro completo)
 
-1. **Criterios**: lista de carpetas a escanear (multiples raices),
-   precision (Exacto / Estricto / Normal / Amplio), regla de conservacion
-   (el mejor, el mas pesado, el mas antiguo, nombre mas largo...),
-   rotadas/espejadas, subcarpetas.
-2. **Escanear**: progreso en vivo por etapa, cancelable.
-3. **Resultados por grupos**: tabla con ⭐ CONSERVAR vs duplicado,
-   similitud (SSIM / identico), vista previa al hacer clic, doble clic
-   abre la imagen, y "Conservar este" cambia la eleccion del grupo.
-4. **Acciones**:
-   * **Mover duplicados…** — reversible: replica la estructura en el
-     destino y deja un `_undo_*.json`.
-   * **Deshacer…** — restaura desde ese json (compatible con el
-     `--undo` de la consola).
-   * **Borrar duplicados…** — irreversible, doble confirmacion.
-   * **Informe HTML…** — reporte visual con miniaturas, abre en el
-     navegador.
+Navegacion en 4 pasos: **Criterios → Ubicacion → Analizar → Resultados**.
+
+### 4 modos de busqueda
+
+| Modo | Detecta | Como |
+|---|---|---|
+| Regular | cualquier archivo identico | SHA-256 con prefiltro por tamano, o rapido por atributos (nombre+tamano) |
+| Imagen | duplicados VISUALES: recodificados, recomprimidos, reescalados | dHash+pHash+SSIM con niveles DCP (Exacta/Casi/Buena/Pobre) y girado/volteado |
+| Audio | el mismo tema con OTROS tags/caratula u otro contenedor | audio DECODIFICADO via FFmpeg (15 s / 2 min / completo) |
+| Video | mismo stream en otro contenedor, o el mismo video recodificado | hash de streams (V+A o solo V) o miniaturas perceptuales |
+
+### Resultados con marcado (como DCP, pero con proteccion automatica)
+
+* **Asistente de Seleccion**: marcar todos menos uno por grupo (con
+  regla de preferencia: el mejor / mas pesado / mas antiguo / nombre mas
+  largo...), por patron de texto, por carpeta, invertir, desmarcar.
+* **Proteccion automatica**: nunca queda un grupo con TODOS sus archivos
+  marcados (DCP solo avisa; aqui es imposible equivocarse).
+* Clic en ☐/☒ o Espacio marca; doble clic abre; vista previa al costado.
+
+### Acciones sobre los marcados
+
+* **Eliminar (Papelera)** — a la Papelera de reciclaje de Windows (send2trash).
+* **Mover…** — replica estructura y deja `_undo_*.json`.
+* **Renombrar…** — agrega sufijo (`_DUPLICATE`) con undo.
+* **CSV** / **Informe HTML** con miniaturas.
+* **Deshacer…** — restaura cualquier `_undo_*.json` (mover o renombrar).
 
 ## Ejecutable
 

@@ -1,3 +1,5 @@
-customtkinter>=5.2
+﻿customtkinter>=5.2
 pillow>=10.0
 numpy>=1.26
+imageio-ffmpeg>=0.5   # modos Audio y Video
+send2trash>=1.8       # eliminar a la Papelera de reciclaje
