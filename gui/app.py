@@ -40,7 +40,7 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
@@ -545,7 +545,7 @@ class App(ctk.CTk):
 
         self._tabla_rutas = ttk.Treeview(
             marco, columns=("estado", "protegido", "sub"),
-            show="tree headings", selectmode="browse", style="Dup.Treeview")
+            show="tree headings", selectmode="extended", style="Dup.Treeview")
         self._tabla_rutas.heading("#0", text="Ruta de busqueda")
         self._tabla_rutas.heading("estado", text="Estado")
         self._tabla_rutas.heading("protegido", text="Protegido")
@@ -562,12 +562,14 @@ class App(ctk.CTk):
         self._tabla_rutas.tag_configure("exc", foreground=ERROR)
         self._tabla_rutas.tag_configure("prot", foreground=WARNING)
         self._tabla_rutas.bind("<Button-1>", self._click_ruta)
+        self._tabla_rutas.bind("<Delete>", lambda e: self._quitar_ruta())
+        self._tabla_rutas.bind("<Control-a>", self._sel_todas_rutas)
 
         fila = ctk.CTkFrame(marco, fg_color="transparent")
         fila.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 10))
         for texto, cmd, fg, tcol in (
                 ("Agregar carpeta…", self._agregar_ruta, ACCENT, BG_BASE),
-                ("Quitar seleccionada", self._quitar_ruta, BG_OVERLAY, TEXT),
+                ("Quitar seleccionadas", self._quitar_ruta, BG_OVERLAY, TEXT),
                 ("Quitar todo", self._quitar_rutas, BG_OVERLAY, TEXT)):
             b = ctk.CTkButton(fila, text=texto, font=FONT_SMALL,
                               fg_color=fg, text_color=tcol,
@@ -592,11 +594,18 @@ class App(ctk.CTk):
         self._pintar_rutas()
 
     def _quitar_ruta(self):
+        """Quita TODAS las filas seleccionadas (Ctrl/Shift para elegir
+        varias, Ctrl+A todas, Supr tambien quita)."""
         sel = self._tabla_rutas.selection()
-        if sel:
-            idx = int(sel[0])
+        if not sel:
+            return
+        for idx in sorted((int(i) for i in sel), reverse=True):
             del self._rutas[idx]
-            self._pintar_rutas()
+        self._pintar_rutas()
+
+    def _sel_todas_rutas(self, _ev=None):
+        self._tabla_rutas.selection_set(self._tabla_rutas.get_children())
+        return "break"
 
     def _quitar_rutas(self):
         self._rutas = []
@@ -618,17 +627,20 @@ class App(ctk.CTk):
         col = self._tabla_rutas.identify_column(ev.x)
         if not iid:
             return
-        r = self._rutas[int(iid)]
-        if col == "#1":
-            r["incluido"] = not r["incluido"]
-        elif col == "#2":
-            r["protegido"] = not r["protegido"]
-        elif col == "#3":
-            r["sub"] = not r["sub"]
-        else:
+        campo = {"#1": "incluido", "#2": "protegido", "#3": "sub"}.get(col)
+        if not campo:
             return
+        # si la fila clickeada es parte de una seleccion multiple, el
+        # toggle se aplica a TODAS las seleccionadas (cambiar 90 de 100
+        # de a una es un castigo)
+        sel = self._tabla_rutas.selection()
+        objetivo = [int(i) for i in sel] if (iid in sel and len(sel) > 1) \
+            else [int(iid)]
+        nuevo = not self._rutas[int(iid)][campo]
+        for i in objetivo:
+            self._rutas[i][campo] = nuevo
         self._pintar_rutas()
-        self._tabla_rutas.selection_set(iid)
+        self._tabla_rutas.selection_set([str(i) for i in objetivo])
         return "break"
 
     # ==================================================================
