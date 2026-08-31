@@ -998,8 +998,10 @@ class App(ctk.CTk):
                     return
                 self._barra.set(1)
                 self._pintar_resumen_final(res, time.time() - t0)
-                self._btn_ver.configure(
-                    state="normal" if res["groups"] else "disabled")
+                # siempre activo tras un analisis: con 0 duplicados
+                # parecia un boton muerto (resultados muestra
+                # "Sin resultados" perfectamente)
+                self._btn_ver.configure(state="normal")
                 self._pintar_resultados()
                 self._actualizar_nav()
                 # como DCP: quedarse mostrando el resumen grafico del
