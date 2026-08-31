@@ -40,7 +40,7 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.2.0"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
@@ -663,14 +663,93 @@ class App(ctk.CTk):
                                    text_color=SUBTEXT)
         self._etapa.grid(row=3, column=0)
 
-        self._stats = ctk.CTkLabel(raiz, text="", font=("Consolas", 12),
+        self._panel_fin = ctk.CTkFrame(raiz, fg_color="transparent")
+        self._panel_fin.grid(row=4, column=0, pady=14)
+        self._stats = ctk.CTkLabel(self._panel_fin, text="", font=("Consolas", 12),
                                    text_color=SUCCESS, justify="left")
-        self._stats.grid(row=4, column=0, pady=14)
+        self._stats.pack()
         self._btn_ver = ctk.CTkButton(raiz, text="Ir a resultados  →", font=FONT_BODY,
                                       fg_color=ACCENT, text_color=BG_BASE,
                                       hover_color=ACCENT_HOV, state="disabled",
                                       command=lambda: self._ir("Duplicados"))
         self._btn_ver.grid(row=5, column=0)
+
+    # -- resumen grafico del final del analisis (como el de DCP) --------
+
+    _COLORES_TORTA = ["#89B4FA", "#A6E3A1", "#F9E2AF", "#F38BA8",
+                      "#CBA6F7", "#94E2D5", "#FAB387", "#6C7086"]
+
+    def _torta(self, master, titulo, datos):
+        """datos: [(etiqueta, bytes, color)]. Torta en Canvas + leyenda."""
+        cont = ctk.CTkFrame(master, fg_color=BG_SURFACE, corner_radius=8)
+        ctk.CTkLabel(cont, text=titulo, font=FONT_SMALL,
+                     text_color=ACCENT).pack(pady=(10, 2))
+        lienzo = tk.Canvas(cont, width=150, height=150, bg=BG_SURFACE,
+                           highlightthickness=0)
+        lienzo.pack(padx=16, pady=4)
+        total = sum(v for _e, v, _c in datos) or 1
+        angulo = 90.0
+        for _e, v, c in datos:
+            ext = 360.0 * v / total
+            if ext >= 359.9:
+                lienzo.create_oval(8, 8, 142, 142, fill=c, outline=BG_SURFACE)
+            elif ext > 0.4:
+                lienzo.create_arc(8, 8, 142, 142, start=angulo, extent=-ext,
+                                  fill=c, outline=BG_SURFACE)
+            angulo -= ext
+        for e, v, c in datos:
+            fila = ctk.CTkFrame(cont, fg_color="transparent")
+            fila.pack(anchor="w", padx=14)
+            tk.Canvas(fila, width=10, height=10, bg=c,
+                      highlightthickness=0).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(fila, text="%s  %s  (%.0f%%)"
+                         % (e, imgdupe.human(v), 100.0 * v / total),
+                         font=("Consolas", 10), text_color=TEXT).pack(side="left")
+        ctk.CTkFrame(cont, fg_color="transparent", height=8).pack()
+        return cont
+
+    def _pintar_resumen_final(self, res, segundos):
+        for w in self._panel_fin.winfo_children():
+            w.destroy()
+
+        ndup = sum(len(g) - 1 for g in res["groups"])
+        waste = sum(sum(r.size for r in g if r is not k)
+                    for g, k in zip(res["groups"], res["keepers"]))
+        total_bytes = res.get("total_bytes", 0)
+
+        # torta 1: tipo de archivo por peso (top 5 + otros)
+        ext_stats = res.get("ext_stats") or {}
+        orden = sorted(ext_stats.items(), key=lambda kv: -kv[1][1])
+        datos_tipo = []
+        for i, (ext, (_n, peso)) in enumerate(orden[:5]):
+            datos_tipo.append((ext.upper(), peso, self._COLORES_TORTA[i]))
+        resto = sum(p for _e, (_n, p) in orden[5:])
+        if resto:
+            datos_tipo.append(("otros", resto, self._COLORES_TORTA[-1]))
+        if datos_tipo:
+            self._torta(self._panel_fin, "Tipo de archivo",
+                        datos_tipo).pack(side="left", padx=8, anchor="n")
+
+        # torta 2: cuanto del peso analizado es recuperable
+        if total_bytes:
+            self._torta(self._panel_fin, "Duplicados", [
+                ("recuperable", waste, ERROR),
+                ("unico", max(0, total_bytes - waste), SUCCESS),
+            ]).pack(side="left", padx=8, anchor="n")
+
+        self._stats = ctk.CTkLabel(
+            self._panel_fin, font=("Consolas", 12), text_color=SUCCESS,
+            justify="left", anchor="w",
+            text=("Analisis terminado en %.1f s\n\n"
+                  "  %d archivos analizados  (%s)\n"
+                  "  %d grupos de duplicados\n"
+                  "  %d archivos duplicados\n"
+                  "  %s recuperables\n"
+                  "  %d ilegibles"
+                  % (segundos, res["total"], imgdupe.human(total_bytes),
+                     len(res["groups"]), ndup, imgdupe.human(waste),
+                     len(res["bad"]))))
+        self._stats.pack(side="left", padx=18, anchor="n", pady=8)
 
     def _refrescar_resumen(self):
         roots = [r["ruta"] for r in self._rutas if r["incluido"]]
@@ -685,13 +764,21 @@ class App(ctk.CTk):
         }[self._modo]
         n_exc = sum(1 for r in self._rutas if not r["incluido"])
         n_prot = sum(1 for r in self._rutas if r["incluido"] and r["protegido"])
+        # con muchas carpetas el resumen empujaba todo hacia abajo:
+        # se listan las primeras y el resto se resume en una linea
+        MAX_RUTAS = 4
+        visibles = roots[:MAX_RUTAS]
+        if len(roots) > MAX_RUTAS:
+            visibles.append("... y %d carpeta(s) mas (ver 2 · Ubicacion)"
+                            % (len(roots) - MAX_RUTAS))
         self._resumen.configure(text=(
             "Modo        : %s  (%s)\n"
             "Incluidas   : %s\n"
             "Excluidas   : %d ruta(s)      Protegidas: %d ruta(s)\n"
             "Conservar   : %s"
             % (self._modo, detalle,
-               "\n              ".join(roots) if roots else "(ninguna: agrega en Ubicacion)",
+               "\n              ".join(visibles) if visibles
+               else "(ninguna: agrega en Ubicacion)",
                n_exc, n_prot, self._preferencia.get())))
 
     def _cancelar(self):
@@ -786,7 +873,11 @@ class App(ctk.CTk):
         self._cancel.clear()
         self._set_busy(True)
         self._barra.set(0)
-        self._stats.configure(text="")
+        for w in self._panel_fin.winfo_children():
+            w.destroy()
+        self._stats = ctk.CTkLabel(self._panel_fin, text="",
+                                   font=("Consolas", 12), text_color=SUCCESS)
+        self._stats.pack()
         self._btn_ver.configure(state="disabled")
         self._resultado = None
         self._marcas = set()
@@ -807,18 +898,7 @@ class App(ctk.CTk):
                     self._etapa.configure(text="Cancelado.", text_color=WARNING)
                     return
                 self._barra.set(1)
-                ndup = sum(len(g) - 1 for g in res["groups"])
-                waste = sum(sum(r.size for r in g if r is not k)
-                            for g, k in zip(res["groups"], res["keepers"]))
-                self._stats.configure(text=(
-                    "Analisis terminado en %.1f s\n\n"
-                    "  %d archivos analizados\n"
-                    "  %d grupos de duplicados\n"
-                    "  %d archivos duplicados\n"
-                    "  %s recuperables\n"
-                    "  %d ilegibles"
-                    % (time.time() - t0, res["total"], len(res["groups"]),
-                       ndup, imgdupe.human(waste), len(res["bad"]))))
+                self._pintar_resumen_final(res, time.time() - t0)
                 self._btn_ver.configure(
                     state="normal" if res["groups"] else "disabled")
                 self._pintar_resultados()

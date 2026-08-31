@@ -81,6 +81,20 @@ def listar_todo(rutas, exts, min_bytes, excluir_dirs):
     return sorted(out, key=lambda a: a.path.lower())
 
 
+def _stats_ext(archivos):
+    """(dict ext -> [cantidad, bytes], bytes_totales) para el resumen
+    grafico del final del analisis (torta por tipo de archivo)."""
+    d = {}
+    total = 0
+    for a in archivos:
+        ext = os.path.splitext(a.path)[1].lower().lstrip(".") or "(sin ext)"
+        e = d.setdefault(ext, [0, 0])
+        e[0] += 1
+        e[1] += a.size
+        total += a.size
+    return d, total
+
+
 def _agrupar_por_clave(archivos, claves, cfg, total_analizados):
     """claves: dict path->hash (None = ilegible). Devuelve dict resultado."""
     import re
@@ -97,8 +111,10 @@ def _agrupar_por_clave(archivos, claves, cfg, total_analizados):
     groups.sort(key=lambda g: -sum(r.size for r in g))
     prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
     keepers = [imgdupe.pick_keeper(g, cfg["keep"], prefer_re) for g in groups]
+    ext_stats, total_bytes = _stats_ext(archivos)
     return dict(groups=groups, keepers=keepers, scores={}, bad=bad,
-                total=total_analizados)
+                total=total_analizados, ext_stats=ext_stats,
+                total_bytes=total_bytes)
 
 
 def buscar(cfg, log, progress, cancel):
@@ -136,7 +152,9 @@ def buscar(cfg, log, progress, cancel):
     log("info", "Imagenes  : %d encontradas (tras filtros)" % len(recs))
     if len(recs) < 2:
         log("warning", "No hay suficientes imagenes para comparar.")
-        return dict(groups=[], keepers=[], scores={}, bad=[], total=len(recs))
+        ext_stats, total_bytes = _stats_ext(recs)
+        return dict(groups=[], keepers=[], scores={}, bad=[], total=len(recs),
+                    ext_stats=ext_stats, total_bytes=total_bytes)
 
     # ---------- 2) hashes perceptuales (con cache) ----------
     cache = imgdupe.Cache(Path.home() / ".imgdupe" / "cache.db")
@@ -147,7 +165,10 @@ def buscar(cfg, log, progress, cancel):
     for i, r in enumerate(recs):
         if cancel.is_set():
             return None
-        c = cache.get(r.path, r.size, r.mtime_ns, nvar)
+        try:
+            c = cache.get(r.path, r.size, r.mtime_ns, nvar)
+        except Exception:
+            c = None        # cache ocupado (otra instancia analizando): seguir sin el
         if c:
             r.w, r.h, r.sha, r.dh, r.ph = c.w, c.h, c.sha, c.dh, c.ph
             desde_cache += 1
@@ -158,13 +179,22 @@ def buscar(cfg, log, progress, cancel):
                 vs = imgdupe._pil_variants(im) if cfg["rotations"] else [im]
                 r.dh = tuple(imgdupe.dhash(v) for v in vs)
                 r.ph = tuple(imgdupe.phash(v) for v in vs)
-                cache.put(r)
             except Exception as e:
                 r.err = "%s: %s" % (type(e).__name__, e)
                 bad.append(r)
+                continue
+            try:
+                # que el cache falle (SQLite bloqueado por otra instancia)
+                # NUNCA debe descartar una imagen ya hasheada
+                cache.put(r)
+            except Exception:
+                pass
         if i % 20 == 0 or i == total - 1:
             progress(i + 1, total, "Analizando imagenes")
-    cache.commit()
+    try:
+        cache.commit()
+    except Exception:
+        pass
     if desde_cache:
         log("debug", "  %d de %d desde cache (solo se analiza lo nuevo)"
             % (desde_cache, total))
@@ -227,8 +257,9 @@ def buscar(cfg, log, progress, cancel):
     groups.sort(key=lambda g: -sum(r.size for r in g))
     keepers = [imgdupe.pick_keeper(g, cfg["keep"], prefer_re) for g in groups]
 
+    ext_stats, total_bytes = _stats_ext(recs)
     return dict(groups=groups, keepers=keepers, scores=scores, bad=bad,
-                total=len(recs))
+                total=len(recs), ext_stats=ext_stats, total_bytes=total_bytes)
 
 
 # ==================================================================
@@ -463,8 +494,10 @@ def buscar_video(cfg, log, progress, cancel):
     groups.sort(key=lambda g: -sum(r.size for r in g))
     prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
     keepers = [imgdupe.pick_keeper(g, cfg["keep"], prefer_re) for g in groups]
+    ext_stats, total_bytes = _stats_ext(archivos)
     return dict(groups=groups, keepers=keepers, scores={}, bad=bad,
-                total=len(archivos))
+                total=len(archivos), ext_stats=ext_stats,
+                total_bytes=total_bytes)
 
 
 # ==================================================================
