@@ -38,7 +38,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFile, ImageOps
+from PIL import Image, ImageFile, ImageFilter, ImageOps
 
 __version__ = "1.0.0"
 
@@ -67,11 +67,11 @@ VERIF = 128        # miniatura para SSIM
 # el nivel "visual" lo exige: es el que promete "la misma imagen en
 # cualquier formato, variantes afuera".
 PRECISION = {
-    "exacto":   dict(hamming=0,  ssim=2.00, dlocal=0,   desc="solo identicos byte a byte"),
-    "visual":   dict(hamming=4,  ssim=0.97, dlocal=20,  desc="la MISMA imagen en cualquier formato (png/jpg/webp/avif); variantes con cambios chicos quedan fuera"),
-    "estricto": dict(hamming=4,  ssim=0.97, dlocal=999, desc="recodificaciones y recompresiones"),
-    "normal":   dict(hamming=8,  ssim=0.90, dlocal=999, desc="ademas reescalados y retoques leves"),
-    "amplio":   dict(hamming=14, ssim=0.80, dlocal=999, desc="ademas recortes y ediciones (mas falsos positivos)"),
+    "exacto":   dict(hamming=0,  ssim=2.00, dlocal=0,   dfino=0,   desc="solo identicos byte a byte"),
+    "visual":   dict(hamming=4,  ssim=0.97, dlocal=20,  dfino=17,  desc="la MISMA imagen en cualquier formato (png/jpg/webp/avif); variantes con cambios chicos quedan fuera"),
+    "estricto": dict(hamming=4,  ssim=0.97, dlocal=999, dfino=999, desc="recodificaciones y recompresiones"),
+    "normal":   dict(hamming=8,  ssim=0.90, dlocal=999, dfino=999, desc="ademas reescalados y retoques leves"),
+    "amplio":   dict(hamming=14, ssim=0.80, dlocal=999, dfino=999, desc="ademas recortes y ediciones (mas falsos positivos)"),
 }
 
 
@@ -240,6 +240,32 @@ def _delta_local(a: np.ndarray, b: np.ndarray) -> float:
     la luminancia."""
     d = np.abs(a - b).max(axis=2)
     return float(np.max(_box(d, 8)))
+
+
+VERIF_FINA = 512   # miniatura de la verificacion local FINA (nivel visual)
+
+
+@lru_cache(maxsize=64)
+def _verif_thumb_fina(path: str, mtime_ns: int) -> np.ndarray:
+    im = open_image(path).convert("RGB").resize((VERIF_FINA, VERIF_FINA),
+                                                Image.Resampling.LANCZOS)
+    # blur suave: cada codec redondea el ruido fino a su manera y eso
+    # inflaba la diferencia entre recompresiones de la MISMA imagen; un
+    # cambio estructural (tatuaje, objeto) sobrevive al blur intacto
+    im = im.filter(ImageFilter.GaussianBlur(1))
+    return np.asarray(im, dtype=np.float32)
+
+
+def delta_local_fina(ra, rb, orient_i: int) -> float:
+    """Verificacion local FINA a 512px, solo para pares que ya pasaron
+    todo lo demas. A 128px un cambio chico en una imagen grande (un
+    tatuaje de ~40px en 1920x1080 queda en ~3px) se pierde dentro de su
+    bloque; a 512px dispara el bloque. Calibrado con imagenes reales:
+    misma imagen recomprimida/reescalada <=12, variante con tatuaje 24+,
+    variante V2/V3 41+."""
+    A = _orient(_verif_thumb_fina(ra.path, ra.mtime_ns), orient_i).astype(np.float64)
+    B = _verif_thumb_fina(rb.path, rb.mtime_ns).astype(np.float64)
+    return _delta_local(A, B)
 
 
 def pair_score(ra, rb, rotations: bool):
@@ -682,6 +708,7 @@ def main(argv=None):
     thr = a.hamming if a.hamming is not None else prof["hamming"]
     smin = a.ssim if a.ssim is not None else prof["ssim"]
     dlmax = prof.get("dlocal", 999) or 999
+    dfmax = prof.get("dfino", 999) or 999
     exact_only = (a.precision == "exacto" and a.ssim is None and a.hamming is None)
     prefer_re = re.compile(a.prefer, re.I) if a.prefer else None
 
@@ -742,6 +769,8 @@ def main(argv=None):
         if not a.quiet and checked % 25 == 0:
             eprint("\r  SSIM en %d pares..." % checked, end="")
         if s >= smin and dc <= a.color_max and dl <= dlmax:
+            if dfmax < 999 and delta_local_fina(ri, rj, _o) > dfmax:
+                continue        # variante con cambio chico: no es duplicado
             dsu.union(i, j)
             scores[skey(ri, rj)] = (s, dc, hbest, False)
     if not a.quiet and checked:

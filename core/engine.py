@@ -113,6 +113,7 @@ def buscar(cfg, log, progress, cancel):
     prof = imgdupe.PRECISION[cfg["precision"]]
     thr, smin = prof["hamming"], prof["ssim"]
     dlmax = prof.get("dlocal", 999) or 999
+    dfmax = prof.get("dfino", 999) or 999
     exact_only = cfg["precision"] == "exacto"
     prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
 
@@ -212,6 +213,8 @@ def buscar(cfg, log, progress, cancel):
         if n % 10 == 0 or n == len(pares) - 1:
             progress(n + 1, len(pares), "Verificando pares (SSIM)")
         if s >= smin and dc <= 18.0 and dl <= dlmax:
+            if dfmax < 999 and imgdupe.delta_local_fina(ri, rj, _o) > dfmax:
+                continue        # variante con cambio chico: no es duplicado
             dsu.union(i, j)
             scores[imgdupe.skey(ri, rj)] = (s, dc, hbest, False)
 
