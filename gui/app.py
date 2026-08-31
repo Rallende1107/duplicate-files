@@ -40,7 +40,7 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.2.2"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
@@ -569,6 +569,7 @@ class App(ctk.CTk):
         fila.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 10))
         for texto, cmd, fg, tcol in (
                 ("Agregar carpeta…", self._agregar_ruta, ACCENT, BG_BASE),
+                ("Agregar varias…", self._agregar_varias, ACCENT, BG_BASE),
                 ("Quitar seleccionadas", self._quitar_ruta, BG_OVERLAY, TEXT),
                 ("Quitar todo", self._quitar_rutas, BG_OVERLAY, TEXT)):
             b = ctk.CTkButton(fila, text=texto, font=FONT_SMALL,
@@ -583,15 +584,101 @@ class App(ctk.CTk):
 
     def _agregar_ruta(self):
         c = filedialog.askdirectory(title="Elegir carpeta")
-        if c:
-            self._insertar_ruta(os.path.normpath(c))
+        if c and not self._insertar_ruta(os.path.normpath(c)):
+            messagebox.showinfo(APP_TITLE, "%s\n\nEsta carpeta ya esta en la lista."
+                                % os.path.normpath(c))
 
     def _insertar_ruta(self, ruta):
-        if any(r["ruta"] == ruta for r in self._rutas):
-            return
+        """True si se agrego; False si ya estaba en la lista."""
+        clave = os.path.normcase(ruta)
+        if any(os.path.normcase(r["ruta"]) == clave for r in self._rutas):
+            return False
         self._rutas.append({"ruta": ruta, "incluido": True,
                             "protegido": False, "sub": True})
         self._pintar_rutas()
+        return True
+
+    def _insertar_varias(self, rutas):
+        """-> (agregadas, ya_estaban)"""
+        agregadas = ya = 0
+        for ruta in rutas:
+            if self._insertar_ruta(os.path.normpath(ruta)):
+                agregadas += 1
+            else:
+                ya += 1
+        return agregadas, ya
+
+    def _agregar_varias(self):
+        """Como DCP: elegir una carpeta MADRE y marcar cuales de sus
+        subcarpetas agregar (Ctrl/Shift; vienen todas preseleccionadas)."""
+        madre = filedialog.askdirectory(
+            title="Elegir la carpeta MADRE (despues marcas sus subcarpetas)")
+        if not madre:
+            return
+        madre = os.path.normpath(madre)
+        try:
+            subs = sorted((d for d in os.listdir(madre)
+                           if os.path.isdir(os.path.join(madre, d))),
+                          key=str.lower)
+        except OSError:
+            subs = []
+        if not subs:
+            if not self._insertar_ruta(madre):
+                messagebox.showinfo(APP_TITLE, "%s\n\nEsta carpeta ya esta en la lista." % madre)
+            return
+
+        top = ctk.CTkToplevel(self)
+        top.title("Agregar varias carpetas")
+        top.configure(fg_color=BG_BASE)
+        top.geometry("560x480")
+        top.transient(self)
+        top.grab_set()
+        ctk.CTkLabel(top, text="Subcarpetas de:  %s" % madre, font=FONT_SMALL,
+                     text_color=SUBTEXT, anchor="w").pack(fill="x", padx=14, pady=(12, 4))
+        lista = tk.Listbox(top, selectmode="extended", activestyle="none",
+                           bg=BG_INPUT, fg=TEXT, font=("Segoe UI", 11),
+                           selectbackground=ACCENT, selectforeground=BG_BASE,
+                           highlightthickness=0, borderwidth=0)
+        lista.pack(fill="both", expand=True, padx=14, pady=4)
+        for d in subs:
+            lista.insert("end", " " + d)
+        lista.selection_set(0, "end")     # el caso tipico: agregarlas todas
+
+        fila_sel = ctk.CTkFrame(top, fg_color="transparent")
+        fila_sel.pack(fill="x", padx=14)
+        ctk.CTkButton(fila_sel, text="Todas", width=70, font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=lambda: lista.selection_set(0, "end")).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(fila_sel, text="Ninguna", width=70, font=FONT_SMALL,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=lambda: lista.selection_clear(0, "end")).pack(side="left")
+        var_madre = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(fila_sel, text="Agregar tambien la carpeta madre",
+                        variable=var_madre, font=FONT_SMALL, text_color=TEXT,
+                        fg_color=ACCENT, hover_color=ACCENT,
+                        checkmark_color=BG_BASE).pack(side="right")
+
+        def aceptar():
+            rutas = [os.path.join(madre, subs[i]) for i in lista.curselection()]
+            if var_madre.get():
+                rutas.insert(0, madre)
+            top.destroy()
+            if not rutas:
+                return
+            agregadas, ya = self._insertar_varias(rutas)
+            if ya:
+                messagebox.showinfo(APP_TITLE,
+                                    "%d carpeta(s) agregadas.\n%d ya estaban en la lista."
+                                    % (agregadas, ya))
+
+        fila_btn = ctk.CTkFrame(top, fg_color="transparent")
+        fila_btn.pack(fill="x", padx=14, pady=12)
+        ctk.CTkButton(fila_btn, text="Agregar seleccionadas", font=FONT_BODY,
+                      fg_color=ACCENT, text_color=BG_BASE, hover_color=ACCENT_HOV,
+                      command=aceptar).pack(side="right")
+        ctk.CTkButton(fila_btn, text="Cancelar", font=FONT_BODY,
+                      fg_color=BG_OVERLAY, text_color=TEXT, hover_color=BG_INPUT,
+                      command=top.destroy).pack(side="right", padx=8)
 
     def _quitar_ruta(self):
         """Quita TODAS las filas seleccionadas (Ctrl/Shift para elegir
