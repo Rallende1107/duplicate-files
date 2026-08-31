@@ -40,7 +40,7 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
@@ -975,9 +975,16 @@ class App(ctk.CTk):
     def _pintar_resultados(self):
         self._tree.delete(*self._tree.get_children())
         self._iid_info = {}
+        # la vista previa siempre arranca limpia: si no, queda mostrando
+        # un archivo del analisis anterior (parece "cache" pero es UI)
+        self._preview.configure(image=None, text="(clic en un archivo)")
+        self._preview.image = None
+        self._preview_meta.configure(text="")
         res = self._resultado
         if not res or not res["groups"]:
             self._contador.configure(text="Sin resultados.")
+            self._menu_carpetas.configure(values=["(sin resultados)"])
+            self._carpeta_sel.set("(sin resultados)")
             return
         for gi, g in enumerate(res["groups"]):
             recuperable = sum(r.size for r in g) - max(r.size for r in g)
@@ -1198,6 +1205,8 @@ class App(ctk.CTk):
         res["groups"] = nuevos
         res["keepers"] = [g[0] for g in nuevos]
         self._pintar_resultados()
+        # el contador del menu superior ("N archivos") tambien debe bajar
+        self._actualizar_nav()
 
     def _eliminar(self):
         v = self._victimas()
