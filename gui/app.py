@@ -40,12 +40,13 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
 _NIVEL_IMAGEN = {
     "Coincidencia exacta": "exacto",
+    "Exactitud visual": "visual",
     "Casi coincidente": "estricto",
     "Coincidencia buena": "normal",
     "Coincidencia pobre": "amplio",
@@ -370,9 +371,12 @@ class App(ctk.CTk):
         c.pack(side="left")
         self._lockable.append(c)
         ctk.CTkLabel(
-            p, text="  Exacta: identicos byte a byte  ·  Casi: recodificados y recomprimidos\n"
+            p, text="  Exacta: identicos byte a byte\n"
+                    "  Exactitud visual: la MISMA imagen en cualquier formato (png/jpg/webp/avif) y\n"
+                    "    recomprimida; las VARIANTES (tatuaje, otra expresion, un objeto, B/N) quedan FUERA\n"
+                    "  Casi: recodificados y recomprimidos (acepta variantes muy parecidas)\n"
                     "  Buena: ademas reescalados y retoques  ·  Pobre: ademas recortes (mas falsos positivos)\n"
-                    "  Cada candidato se VERIFICA con SSIM: menos falsos positivos que Duplicate Cleaner.",
+                    "  Cada candidato se VERIFICA con SSIM + color + diferencia local por zonas.",
             font=("Consolas", 10), text_color=SUBTEXT, anchor="w",
             justify="left").pack(fill="x", padx=14, pady=(4, 10))
 

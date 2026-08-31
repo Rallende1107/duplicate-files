@@ -61,11 +61,17 @@ HASH_SIZE = 8      # -> 64 bits
 PHASH_IMG = 32     # tamano para la DCT
 VERIF = 128        # miniatura para SSIM
 
+# dlocal: peor bloque 8x8 de diferencia (ver _delta_local). Un par de
+# la MISMA imagen recomprimida/reescalada mide <6; una imagen DISTINTA
+# con un cambio chico (tatuaje, expresion, un objeto) mide >100. Solo
+# el nivel "visual" lo exige: es el que promete "la misma imagen en
+# cualquier formato, variantes afuera".
 PRECISION = {
-    "exacto":   dict(hamming=0,  ssim=2.00, desc="solo identicos byte a byte"),
-    "estricto": dict(hamming=4,  ssim=0.97, desc="recodificaciones y recompresiones"),
-    "normal":   dict(hamming=8,  ssim=0.90, desc="ademas reescalados y retoques leves"),
-    "amplio":   dict(hamming=14, ssim=0.80, desc="ademas recortes y ediciones (mas falsos positivos)"),
+    "exacto":   dict(hamming=0,  ssim=2.00, dlocal=0,   desc="solo identicos byte a byte"),
+    "visual":   dict(hamming=4,  ssim=0.97, dlocal=20,  desc="la MISMA imagen en cualquier formato (png/jpg/webp/avif); variantes con cambios chicos quedan fuera"),
+    "estricto": dict(hamming=4,  ssim=0.97, dlocal=999, desc="recodificaciones y recompresiones"),
+    "normal":   dict(hamming=8,  ssim=0.90, dlocal=999, desc="ademas reescalados y retoques leves"),
+    "amplio":   dict(hamming=14, ssim=0.80, dlocal=999, desc="ademas recortes y ediciones (mas falsos positivos)"),
 }
 
 
@@ -223,18 +229,31 @@ def _delta_color(a: np.ndarray, b: np.ndarray) -> float:
     return max(media, croma)
 
 
+def _delta_local(a: np.ndarray, b: np.ndarray) -> float:
+    """Peor diferencia LOCAL (media por bloque 8x8 del maximo por canal
+    RGB; se toma el bloque mas alto). Distingue 'misma imagen
+    recomprimida' (ruido repartido parejo: todos los bloques bajos) de
+    'imagen DISTINTA con un cambio chico' (otra expresion, un objeto
+    movido o de otro color: la zona cambiada dispara su bloque aunque el
+    promedio global y el SSIM global casi no se muevan). Se mide sobre
+    el maximo por canal para no perder cambios de color que conservan
+    la luminancia."""
+    d = np.abs(a - b).max(axis=2)
+    return float(np.max(_box(d, 8)))
+
+
 def pair_score(ra, rb, rotations: bool):
-    """-> (ssim, delta_color, orientacion)"""
+    """-> (ssim, delta_color, delta_local, orientacion)"""
     A = _verif_thumb(ra.path, ra.mtime_ns)
     B = _verif_thumb(rb.path, rb.mtime_ns)
     Bf = B.astype(np.float64)
     lb = _luma(Bf)
-    best = (-1.0, 999.0, 0)
+    best = (-1.0, 999.0, 999.0, 0)
     for i in (range(8) if rotations else (0,)):
         Ai = _orient(A, i).astype(np.float64)
         s = ssim(_luma(Ai), lb)
         if s > best[0]:
-            best = (s, _delta_color(Ai, Bf), i)
+            best = (s, _delta_color(Ai, Bf), _delta_local(Ai, Bf), i)
     return best
 
 
@@ -662,6 +681,7 @@ def main(argv=None):
     prof = PRECISION[a.precision]
     thr = a.hamming if a.hamming is not None else prof["hamming"]
     smin = a.ssim if a.ssim is not None else prof["ssim"]
+    dlmax = prof.get("dlocal", 999) or 999
     exact_only = (a.precision == "exacto" and a.ssim is None and a.hamming is None)
     prefer_re = re.compile(a.prefer, re.I) if a.prefer else None
 
@@ -717,11 +737,11 @@ def main(argv=None):
         hbest = min(hd, hp)
         if hbest > thr:
             continue
-        s, dc, _o = pair_score(ri, rj, a.rotations)
+        s, dc, dl, _o = pair_score(ri, rj, a.rotations)
         checked += 1
         if not a.quiet and checked % 25 == 0:
             eprint("\r  SSIM en %d pares..." % checked, end="")
-        if s >= smin and dc <= a.color_max:
+        if s >= smin and dc <= a.color_max and dl <= dlmax:
             dsu.union(i, j)
             scores[skey(ri, rj)] = (s, dc, hbest, False)
     if not a.quiet and checked:

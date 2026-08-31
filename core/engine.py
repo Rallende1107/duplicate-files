@@ -112,6 +112,7 @@ def buscar(cfg, log, progress, cancel):
     import re
     prof = imgdupe.PRECISION[cfg["precision"]]
     thr, smin = prof["hamming"], prof["ssim"]
+    dlmax = prof.get("dlocal", 999) or 999
     exact_only = cfg["precision"] == "exacto"
     prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
 
@@ -207,10 +208,10 @@ def buscar(cfg, log, progress, cancel):
         hbest = min(hd, hp)
         if hbest > thr:
             continue
-        s, dc, _o = imgdupe.pair_score(ri, rj, cfg["rotations"])
+        s, dc, dl, _o = imgdupe.pair_score(ri, rj, cfg["rotations"])
         if n % 10 == 0 or n == len(pares) - 1:
             progress(n + 1, len(pares), "Verificando pares (SSIM)")
-        if s >= smin and dc <= 18.0:
+        if s >= smin and dc <= 18.0 and dl <= dlmax:
             dsu.union(i, j)
             scores[imgdupe.skey(ri, rj)] = (s, dc, hbest, False)
 
