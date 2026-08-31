@@ -40,7 +40,7 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
