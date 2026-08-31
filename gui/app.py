@@ -40,7 +40,7 @@ from gui.theme import (
 )
 
 APP_TITLE = "Duplicate Files"
-APP_VERSION = "2.2.2"
+APP_VERSION = "2.2.3"
 
 _MODOS = ["Regular", "Imagen", "Audio", "Video"]
 
@@ -1002,8 +1002,8 @@ class App(ctk.CTk):
                     state="normal" if res["groups"] else "disabled")
                 self._pintar_resultados()
                 self._actualizar_nav()
-                if res["groups"]:
-                    self._ir("Duplicados")
+                # como DCP: quedarse mostrando el resumen grafico del
+                # analisis; a resultados se va con "Ir a resultados"
             self.after(0, fin)
 
         threading.Thread(target=trabajo, daemon=True).start()
