@@ -780,18 +780,29 @@ class App(ctk.CTk):
         waste = sum(sum(r.size for r in g if r is not k)
                     for g, k in zip(res["groups"], res["keepers"]))
         total_bytes = res.get("total_bytes", 0)
+
+        # mini-log por tipo de archivo: "webp: 980 (95.2 MB)  jpg: 15 ..."
+        desglose = ""
+        orden = sorted((res.get("ext_stats") or {}).items(),
+                       key=lambda kv: -kv[1][0])
+        if orden:
+            partes = ["%s: %d (%s)" % (ext, n, imgdupe.human(peso))
+                      for ext, (n, peso) in orden]
+            lineas = ["   ".join(partes[i:i + 4]) for i in range(0, len(partes), 4)]
+            desglose = "\n" + "\n".join("      " + l for l in lineas)
+
         self._stats = ctk.CTkLabel(
             self._panel_fin, font=("Consolas", 12), text_color=SUCCESS,
             justify="left",
             text=("Analisis terminado en %.1f s\n\n"
-                  "  %d archivos analizados  (%s)\n"
+                  "  %d archivos analizados  (%s)%s\n"
                   "  %d grupos de duplicados\n"
                   "  %d archivos duplicados\n"
                   "  %s recuperables\n"
                   "  %d ilegibles"
                   % (segundos, res["total"], imgdupe.human(total_bytes),
-                     len(res["groups"]), ndup, imgdupe.human(waste),
-                     len(res["bad"]))))
+                     desglose, len(res["groups"]), ndup,
+                     imgdupe.human(waste), len(res["bad"]))))
         self._stats.pack(pady=4)
 
     def _refrescar_resumen(self):
