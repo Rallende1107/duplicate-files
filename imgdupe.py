@@ -206,17 +206,35 @@ def _orient(a: np.ndarray, i: int) -> np.ndarray:
     return np.ascontiguousarray(np.rot90(a, i % 4))
 
 
+def _delta_color(a: np.ndarray, b: np.ndarray) -> float:
+    """Diferencia de color entre dos miniaturas RGB ya orientadas.
+
+    La media RGB sola dejaba pasar una version blanco y negro de una
+    foto a color: en imagenes mayormente neutras/oscuras el color real
+    se diluye en el promedio (y el SSIM va sobre luminancia, asi que
+    tampoco lo ve). Por eso se combina con la diferencia de CROMA
+    (R-G y B-G por pixel, que en una imagen gris son ~0) tomando el
+    percentil 90: el color localizado pesa aunque el resto sea neutro.
+    """
+    media = float(np.mean(np.abs(a - b)))
+    ca = np.abs((a[:, :, 0] - a[:, :, 1]) - (b[:, :, 0] - b[:, :, 1]))
+    cb = np.abs((a[:, :, 2] - a[:, :, 1]) - (b[:, :, 2] - b[:, :, 1]))
+    croma = float(np.percentile(ca + cb, 90))
+    return max(media, croma)
+
+
 def pair_score(ra, rb, rotations: bool):
     """-> (ssim, delta_color, orientacion)"""
     A = _verif_thumb(ra.path, ra.mtime_ns)
     B = _verif_thumb(rb.path, rb.mtime_ns)
-    lb = _luma(B.astype(np.float64))
+    Bf = B.astype(np.float64)
+    lb = _luma(Bf)
     best = (-1.0, 999.0, 0)
     for i in (range(8) if rotations else (0,)):
         Ai = _orient(A, i).astype(np.float64)
         s = ssim(_luma(Ai), lb)
         if s > best[0]:
-            best = (s, float(np.mean(np.abs(Ai - B.astype(np.float64)))), i)
+            best = (s, _delta_color(Ai, Bf), i)
     return best
 
 
