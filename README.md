@@ -37,14 +37,48 @@ Navegacion en 4 pasos: **Criterios → Ubicacion → Analizar → Resultados**.
 | Audio | el mismo tema con OTROS tags/caratula u otro contenedor | audio DECODIFICADO via FFmpeg (15 s / 2 min / completo) |
 | Video | mismo stream en otro contenedor, o el mismo video recodificado | hash de streams (V+A o solo V) o miniaturas perceptuales |
 
+### Ubicacion (rutas de busqueda)
+
+* Tabla como DCP: Estado (incluido/excluido), Protegido y Subcarpetas por
+  ruta; clic en una celda la alterna (en todas las filas seleccionadas).
+* **Menu contextual** (clic derecho) sobre las rutas seleccionadas: incluir
+  / excluir, proteger / desproteger, analizar o no subcarpetas, escribir una
+  ruta a mano, seleccionar carpeta, agregar varias, pegar rutas, copiar
+  ruta(s), mostrar en el Explorador, quitar, quitar todo.
+* **Atajos**: + incluye · - excluye · Ctrl+V pega rutas (una por linea) ·
+  Ctrl+N escribe una ruta · Ctrl+Enter abre en el Explorador · Supr quita ·
+  Ctrl+A selecciona todo. Tambien se pueden arrastrar carpetas.
+
 ### Resultados con marcado (como DCP, pero con proteccion automatica)
 
 * **Asistente de Seleccion**: marcar todos menos uno por grupo (con
   regla de preferencia: el mejor / mas pesado / mas antiguo / nombre mas
   largo...), por patron de texto, por carpeta, invertir, desmarcar.
-* **Proteccion automatica**: nunca queda un grupo con TODOS sus archivos
-  marcados (DCP solo avisa; aqui es imposible equivocarse).
-* Clic en ☐/☒ o Espacio marca; doble clic abre; vista previa al costado.
+* **Proteccion opcional** (casilla "Dejar siempre 1 archivo por grupo",
+  activa por defecto): nunca queda un grupo con TODOS sus archivos marcados.
+  Desmarcala para poder marcar y eliminar un grupo completo.
+* Clic en ☐/☒ o Espacio marca; doble clic o Enter abre; vista previa al costado.
+* **Previsualizar** (boton o F4), estilo Duplicate Cleaner: imagen grande
+  ajustada a la ventana, zoom con la rueda alrededor del cursor y arrastre
+  para desplazarse (el zoom se conserva al pasar de una imagen a otra del
+  grupo, para comparar el mismo detalle), tira lateral de miniaturas con
+  peso/formato/casilla, navegacion de grupo, marcado sincronizado con el
+  arbol y opcion de resaltar en rojo las zonas que difieren de la
+  conservada. Teclas: flechas imagen, Re/Av Pag grupo, Espacio marca,
+  doble clic abre, Esc cierra.
+* **Menu contextual** (clic derecho) sobre un archivo: abrir, previsualizar,
+  enviar a la Papelera, marcar/desmarcar, desmarcar todo, invertir,
+  proteger/desproteger su carpeta, marcar toda su carpeta, quitar de la
+  lista, quitar marcados de la lista, copiar nombre o ruta, mostrar en el
+  Explorador, renombrar, actualizar lista, propiedades. Sobre un grupo:
+  marcar todos menos el conservado, desmarcar grupo, quitar grupo.
+* **Atajos** (como DCP): Enter abre · F4 previsualiza · Supr envia a la
+  Papelera el seleccionado · Shift+Supr lo quita de la lista · Ctrl+Supr quita
+  los marcados · F2 renombra · Ctrl+Enter muestra en el Explorador · F5
+  actualiza (saca los que ya no existen) · Ctrl+P propiedades · Espacio marca.
+* Nivel "Exactitud visual": ademas de la verificacion fina a 512 px hay
+  una extra a 1024 px que separa variantes muy sutiles (labios, mirada)
+  de simples recompresiones.
 
 ### Acciones sobre los marcados
 

@@ -43,6 +43,29 @@ class Archivo:
         return 0
 
 
+class _Avance:
+    """Informa a la GUI en que ETAPA va el analisis (estilo Duplicate
+    Cleaner): nombre de la etapa, cuantas son, avance dentro de ella,
+    archivo en curso y coincidencias encontradas hasta el momento.
+
+    Llamarlo es barato (la GUI solo guarda el ultimo estado y lo pinta
+    con un temporizador), asi que se puede invocar en cada vuelta."""
+
+    def __init__(self, progress, pasos):
+        self._p = progress
+        self.pasos = list(pasos)
+        self.i = 0
+
+    def fase(self, i, detalle=""):
+        """Entra a la etapa i. Sin total todavia = barra indeterminada."""
+        self.i = i
+        self(0, 0, detalle)
+
+    def __call__(self, hecho, total, detalle="", dups=None):
+        self._p(hecho, total, self.pasos[self.i], paso=self.i,
+                pasos=self.pasos, detalle=detalle, dups=dups)
+
+
 def _rutas_de(cfg):
     """[(ruta, recursive)] — soporta subcarpetas por fila (tabla DCP)."""
     if cfg.get("rutas"):
@@ -50,8 +73,9 @@ def _rutas_de(cfg):
     return [(r, cfg.get("recursive", True)) for r in cfg["roots"]]
 
 
-def listar_todo(rutas, exts, min_bytes, excluir_dirs):
-    """Lista archivos. rutas: [(root, recursive)]. exts=None = cualquiera."""
+def listar_todo(rutas, exts, min_bytes, excluir_dirs, avance=None, cancel=None):
+    """Lista archivos. rutas: [(root, recursive)]. exts=None = cualquiera.
+    avance(encontrados, 0, carpeta) se llama por cada carpeta recorrida."""
     excl = [os.path.normcase(os.path.abspath(d)) + os.sep for d in excluir_dirs]
     vistos = set()
     out = []
@@ -60,6 +84,10 @@ def listar_todo(rutas, exts, min_bytes, excluir_dirs):
         walker = os.walk(root) if recursive else \
             [(root, [], os.listdir(root) if os.path.isdir(root) else [])]
         for d, _dirs, files in walker:
+            if cancel is not None and cancel.is_set():
+                return []
+            if avance is not None:
+                avance(len(out), 0, d)
             actual = os.path.normcase(os.path.abspath(d)) + os.sep
             if any(actual.startswith(e) for e in excl):
                 continue
@@ -130,6 +158,7 @@ def buscar(cfg, log, progress, cancel):
     thr, smin = prof["hamming"], prof["ssim"]
     dlmax = prof.get("dlocal", 999) or 999
     dfmax = prof.get("dfino", 999) or 999
+    dxmax = prof.get("dxfino", 999) or 999
     exact_only = cfg["precision"] == "exacto"
     prefer_re = re.compile(cfg["prefer"], re.I) if cfg.get("prefer") else None
 
@@ -138,16 +167,30 @@ def buscar(cfg, log, progress, cancel):
            "  +rotaciones/espejos" if cfg["rotations"] else ""))
     log("info", "  " + prof["desc"])
 
+    av = _Avance(progress, [
+        "Buscando imagenes",
+        "Analizando imagenes (huella visual)",
+        "Comparando contenido exacto (SHA-256)",
+        "Buscando pares candidatos",
+        "Verificando pares (SSIM)",
+        "Agrupando resultados",
+    ])
+
     # ---------- 1) escanear (con subcarpetas por ruta) ----------
     recs = []
     vistos = set()
     for root, recursive in _rutas_de(cfg):
+        if cancel.is_set():
+            return None
+        av.i = 0
+        av(len(recs), 0, root)
         for r in imgdupe.scan([root], recursive, cfg["min_bytes"],
                               cfg["excludes"]):
             clave = os.path.normcase(r.path)
             if clave not in vistos:
                 vistos.add(clave)
                 recs.append(r)
+        av(len(recs), 0, root)
     recs = aplicar_filtros(recs, cfg.get("filtros"))
     log("info", "Imagenes  : %d encontradas (tras filtros)" % len(recs))
     if len(recs) < 2:
@@ -162,9 +205,14 @@ def buscar(cfg, log, progress, cancel):
     total = len(recs)
     bad = []
     desde_cache = 0
+    sin_guardar = 0         # hashes que el cache no pudo guardar
+    nuevos = 0
+    av.fase(1)
     for i, r in enumerate(recs):
         if cancel.is_set():
+            cache.commit()  # lo ya analizado no se pierde al cancelar
             return None
+        av(i, total, r.path)
         try:
             c = cache.get(r.path, r.size, r.mtime_ns, nvar)
         except Exception:
@@ -187,47 +235,65 @@ def buscar(cfg, log, progress, cancel):
                 # que el cache falle (SQLite bloqueado por otra instancia)
                 # NUNCA debe descartar una imagen ya hasheada
                 cache.put(r)
+                nuevos += 1
+                if nuevos % 500 == 0:
+                    cache.commit()      # guardado parcial: sobrevive a un cierre
             except Exception:
-                pass
-        if i % 20 == 0 or i == total - 1:
-            progress(i + 1, total, "Analizando imagenes")
-    try:
-        cache.commit()
-    except Exception:
-        pass
+                sin_guardar += 1
+    av(total, total)
+    cache.commit()
     if desde_cache:
         log("debug", "  %d de %d desde cache (solo se analiza lo nuevo)"
             % (desde_cache, total))
+    if sin_guardar:
+        log("warning", "Aviso: %d huellas no se pudieron guardar en el cache "
+                       "(¿otra instancia analizando?). El resultado no cambia, "
+                       "pero el proximo analisis las recalculara." % sin_guardar)
     recs = [r for r in recs if not r.err and r.dh]
 
     # ---------- 3) SHA-256 donde el tamano coincide (exactos) ----------
     by_size = defaultdict(list)
     for r in recs:
         by_size[r.size].append(r)
-    for lst in by_size.values():
-        if len(lst) > 1:
-            for r in lst:
-                if cancel.is_set():
-                    return None
-                if not r.sha:
-                    try:
-                        r.sha = imgdupe.sha256(r.path)
-                        cache.put(r)
-                    except OSError:
-                        pass
+    pendientes = [r for lst in by_size.values() if len(lst) > 1
+                  for r in lst if not r.sha]
+    av.fase(2)
+    for n, r in enumerate(pendientes):
+        if cancel.is_set():
+            cache.commit()
+            return None
+        av(n, len(pendientes), r.path)
+        try:
+            r.sha = imgdupe.sha256(r.path)
+        except OSError:
+            continue
+        try:
+            cache.put(r)
+            if (n + 1) % 500 == 0:
+                cache.commit()
+        except Exception:
+            pass
+    av(len(pendientes), len(pendientes))
     cache.commit()
 
     # ---------- 4) candidatos + verificacion SSIM ----------
+    av.fase(3, "%d imagenes" % len(recs))
     pairs = imgdupe.candidate_pairs(recs, thr, False, True)
     log("info", "Candidatos: %d pares -> verificando con SSIM" % len(pairs))
 
     dsu = imgdupe.DSU(len(recs))
     scores = {}
-    pares = list(pairs)
+    # ordenados: los pares de una misma imagen quedan seguidos y su
+    # miniatura se reutiliza del cache en vez de releerse del disco
+    pares = sorted(pairs)
+    del pairs
+    av.fase(4)
     for n, (i, j) in enumerate(pares):
         if cancel.is_set():
             return None
         ri, rj = recs[i], recs[j]
+        if n % 64 == 0:
+            av(n, len(pares), ri.path, dups=len(scores))
         if ri.sha and ri.sha == rj.sha:
             dsu.union(i, j)
             scores[imgdupe.skey(ri, rj)] = (1.0, 0.0, 0, True)
@@ -239,16 +305,19 @@ def buscar(cfg, log, progress, cancel):
         hbest = min(hd, hp)
         if hbest > thr:
             continue
+        av(n, len(pares), ri.path, dups=len(scores))
         s, dc, dl, _o = imgdupe.pair_score(ri, rj, cfg["rotations"])
-        if n % 10 == 0 or n == len(pares) - 1:
-            progress(n + 1, len(pares), "Verificando pares (SSIM)")
         if s >= smin and dc <= 18.0 and dl <= dlmax:
             if dfmax < 999 and imgdupe.delta_local_fina(ri, rj, _o) > dfmax:
                 continue        # variante con cambio chico: no es duplicado
+            if dxmax < 999 and imgdupe.delta_local_xfina(ri, rj, _o) > dxmax:
+                continue        # variante con cambio MUY sutil (1024px)
             dsu.union(i, j)
             scores[imgdupe.skey(ri, rj)] = (s, dc, hbest, False)
 
     # ---------- 5) grupos + keeper ----------
+    av(len(pares), len(pares), dups=len(scores))
+    av.fase(5)
     buckets = defaultdict(list)
     for idx, r in enumerate(recs):
         buckets[dsu.find(idx)].append(r)
@@ -366,17 +435,30 @@ def _hash_archivo(path, metodo):
 
 
 def buscar_regular(cfg, log, progress, cancel):
-    archivos = listar_todo(_rutas_de(cfg), None, 1, cfg["excludes"])
-    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
-    log("info", "Archivos  : %d encontrados (tras filtros)" % len(archivos))
-    if cfg.get("metodo_regular") == "atributos":
-        log("info", "Metodo    : rapido, solo atributos (nombre + tamano)")
-        claves = {a.path: (a.name.lower(), a.size) for a in archivos}
-        return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
-
+    atributos = cfg.get("metodo_regular") == "atributos"
     metodo = cfg.get("hash_metodo", "sha256")
     nombre_metodo = ("Byte-a-Byte (hash + verificacion)" if metodo == "byte"
                      else metodo.upper())
+    pasos = ["Buscando archivos"]
+    if not atributos:
+        pasos.append("Calculando " + nombre_metodo)
+        if metodo == "byte":
+            pasos.append("Verificando byte a byte")
+    pasos.append("Agrupando resultados")
+    av = _Avance(progress, pasos)
+
+    av.fase(0)
+    archivos = listar_todo(_rutas_de(cfg), None, 1, cfg["excludes"], av, cancel)
+    if cancel.is_set():
+        return None
+    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
+    log("info", "Archivos  : %d encontrados (tras filtros)" % len(archivos))
+    if atributos:
+        log("info", "Metodo    : rapido, solo atributos (nombre + tamano)")
+        av.fase(1)
+        claves = {a.path: (a.name.lower(), a.size) for a in archivos}
+        return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
+
     log("info", "Metodo    : contenido exacto, %s (con prefiltro por tamano)"
         % nombre_metodo)
     por_tam = defaultdict(list)
@@ -386,25 +468,30 @@ def buscar_regular(cfg, log, progress, cancel):
     log("info", "  %d comparten tamano con otro -> se analizan solo esos"
         % len(candidatos))
     claves = {}
-    for i, a in enumerate(candidatos, 1):
+    av.fase(1)
+    for i, a in enumerate(candidatos):
         if cancel.is_set():
             return None
+        av(i, len(candidatos), a.path)
         try:
             claves[a.path] = _hash_archivo(a.path, metodo)
         except OSError:
             claves[a.path] = None
-        if i % 5 == 0 or i == len(candidatos):
-            progress(i, len(candidatos), "Calculando " + nombre_metodo)
+    av(len(candidatos), len(candidatos))
 
+    if metodo != "byte":
+        av.fase(2)
     res = _agrupar_por_clave(candidatos, claves, cfg, len(archivos))
 
     if metodo == "byte" and res["groups"]:
         # verificacion real byte a byte dentro de cada grupo
         import filecmp
         verificados = []
-        for g in res["groups"]:
+        av.fase(2)
+        for n, g in enumerate(res["groups"]):
             if cancel.is_set():
                 return None
+            av(n, len(res["groups"]), g[0].path, dups=len(verificados))
             ref = g[0]
             iguales = [ref] + [r for r in g[1:]
                                if filecmp.cmp(ref.path, r.path, shallow=False)]
@@ -423,18 +510,27 @@ def buscar_regular(cfg, log, progress, cancel):
 # ==================================================================
 
 def buscar_audio(cfg, log, progress, cancel):
-    archivos = listar_todo(_rutas_de(cfg), media.EXTS_AUDIO, 1, cfg["excludes"])
+    av = _Avance(progress, ["Buscando archivos de audio",
+                            "Decodificando audio", "Agrupando resultados"])
+    av.fase(0)
+    archivos = listar_todo(_rutas_de(cfg), media.EXTS_AUDIO, 1,
+                           cfg["excludes"], av, cancel)
+    if cancel.is_set():
+        return None
     archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     segundos = cfg.get("audio_segundos")      # None = completo
     log("info", "Audio     : %d archivos  |  compara %s (ignora tags y caratulas)"
         % (len(archivos), "los primeros %d s" % segundos if segundos
            else "el archivo completo"))
     claves = {}
-    for i, a in enumerate(archivos, 1):
+    av.fase(1)
+    for i, a in enumerate(archivos):
         if cancel.is_set():
             return None
+        av(i, len(archivos), a.path)
         claves[a.path] = media.md5_audio(a.path, segundos)
-        progress(i, len(archivos), "Decodificando audio")
+    av(len(archivos), len(archivos))
+    av.fase(2)
     return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
 
 
@@ -443,9 +539,19 @@ def buscar_audio(cfg, log, progress, cancel):
 # ==================================================================
 
 def buscar_video(cfg, log, progress, cancel):
-    archivos = listar_todo(_rutas_de(cfg), media.EXTS_VIDEO, 1, cfg["excludes"])
-    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     metodo = cfg.get("video_metodo", "va")    # "va" | "v" | "thumbs"
+    av = _Avance(progress,
+                 ["Buscando videos", "Extrayendo miniaturas",
+                  "Comparando miniaturas", "Agrupando resultados"]
+                 if metodo == "thumbs" else
+                 ["Buscando videos", "Hasheando streams",
+                  "Agrupando resultados"])
+    av.fase(0)
+    archivos = listar_todo(_rutas_de(cfg), media.EXTS_VIDEO, 1,
+                           cfg["excludes"], av, cancel)
+    if cancel.is_set():
+        return None
+    archivos = aplicar_filtros(archivos, cfg.get("filtros"))
     log("info", "Video     : %d archivos  |  metodo %s"
         % (len(archivos),
            {"va": "hash Video+Audio (mismo stream, otro contenedor)",
@@ -454,20 +560,25 @@ def buscar_video(cfg, log, progress, cancel):
 
     if metodo in ("va", "v"):
         claves = {}
-        for i, a in enumerate(archivos, 1):
+        av.fase(1)
+        for i, a in enumerate(archivos):
             if cancel.is_set():
                 return None
+            av(i, len(archivos), a.path)
             claves[a.path] = media.md5_streams(a.path, incluir_audio=(metodo == "va"))
-            progress(i, len(archivos), "Hasheando streams")
+        av(len(archivos), len(archivos))
+        av.fase(2)
         return _agrupar_por_clave(archivos, claves, cfg, len(archivos))
 
     # miniaturas: pHash de 3 fotogramas + agrupacion por cercania
     import re
     datos = []
     bad = []
-    for i, a in enumerate(archivos, 1):
+    av.fase(1)
+    for i, a in enumerate(archivos):
         if cancel.is_set():
             return None
+        av(i, len(archivos), a.path)
         dur = media.duracion(a.path)
         ph = media.miniaturas_phash(a.path, dur) if dur else None
         if ph is None:
@@ -475,9 +586,12 @@ def buscar_video(cfg, log, progress, cancel):
         else:
             a.extra = "%.0fs" % dur
             datos.append((a, dur, ph))
-        progress(i, len(archivos), "Extrayendo miniaturas")
     dsu = imgdupe.DSU(len(datos))
+    av.fase(2)
     for i in range(len(datos)):
+        if cancel.is_set():
+            return None
+        av(i, len(datos), datos[i][0].path)
         for j in range(i + 1, len(datos)):
             ai, di, hi = datos[i]
             aj, dj, hj = datos[j]
@@ -486,6 +600,7 @@ def buscar_video(cfg, log, progress, cancel):
             dist = sum(imgdupe.hamming(x, y) for x, y in zip(hi, hj)) / len(hi)
             if dist <= 10:
                 dsu.union(i, j)
+    av.fase(3)
     buckets = defaultdict(list)
     for idx, (a, _d, _h) in enumerate(datos):
         buckets[dsu.find(idx)].append(a)

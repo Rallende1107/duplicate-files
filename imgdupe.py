@@ -40,7 +40,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFile, ImageFilter, ImageOps
 
-__version__ = "1.0.0"
+try:
+    from main import __version__   # version unica, definida en main.py
+except ImportError:                # imgdupe.py copiado suelto, sin main.py
+    __version__ = "sin-version"
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 Image.MAX_IMAGE_PIXELS = None
@@ -68,7 +71,7 @@ VERIF = 128        # miniatura para SSIM
 # cualquier formato, variantes afuera".
 PRECISION = {
     "exacto":   dict(hamming=0,  ssim=2.00, dlocal=0,   dfino=0,   desc="solo identicos byte a byte"),
-    "visual":   dict(hamming=4,  ssim=0.97, dlocal=20,  dfino=9,   desc="la MISMA imagen en cualquier formato (png/jpg/webp/avif); variantes con cambios chicos quedan fuera"),
+    "visual":   dict(hamming=4,  ssim=0.97, dlocal=20,  dfino=9,   dxfino=16, desc="la MISMA imagen en cualquier formato (png/jpg/webp/avif); variantes con cambios chicos quedan fuera"),
     "estricto": dict(hamming=4,  ssim=0.97, dlocal=999, dfino=999, desc="recodificaciones y recompresiones"),
     "normal":   dict(hamming=8,  ssim=0.90, dlocal=999, dfino=999, desc="ademas reescalados y retoques leves"),
     "amplio":   dict(hamming=14, ssim=0.80, dlocal=999, dfino=999, desc="ademas recortes y ediciones (mas falsos positivos)"),
@@ -268,6 +271,32 @@ def delta_local_fina(ra, rb, orient_i: int) -> float:
     quitado, cambio sutil) >=13."""
     A = _orient(_verif_thumb_fina(ra.path, ra.mtime_ns), orient_i).astype(np.float64)
     B = _verif_thumb_fina(rb.path, rb.mtime_ns).astype(np.float64)
+    return _delta_local(A, B)
+
+
+VERIF_XFINA = 1024   # miniatura de la verificacion EXTRA fina (nivel visual)
+
+
+@lru_cache(maxsize=32)
+def _verif_thumb_xfina(path: str, mtime_ns: int) -> np.ndarray:
+    # uint8 para que el cache no se dispare (1024x1024x3 = 3 MB por imagen)
+    im = open_image(path).convert("RGB").resize((VERIF_XFINA, VERIF_XFINA),
+                                                Image.Resampling.LANCZOS)
+    im = im.filter(ImageFilter.GaussianBlur(1))
+    return np.asarray(im, dtype=np.uint8)
+
+
+def delta_local_xfina(ra, rb, orient_i: int) -> float:
+    """Tercera verificacion local, a 1024px con blur r=1, solo para pares
+    que ya pasaron la fina de 512px. Un cambio MUY sutil (labios apenas
+    abiertos vs cerrados en un render 1920x1080) a 512px+blur2 quedaba
+    en ~5 (igual que una recompresion) y a 1024px+blur1 sube a ~19.
+    Calibrado con renders reales del usuario y recompresiones sinteticas
+    de la misma imagen: webp q50 9.7, webp q30 14.0, jpg q40 9.5,
+    540p reescalado 12.3 (todas <=16); variante sutil 19.3, variantes
+    claras 29-31 (todas >16)."""
+    A = _orient(_verif_thumb_xfina(ra.path, ra.mtime_ns), orient_i).astype(np.float64)
+    B = _verif_thumb_xfina(rb.path, rb.mtime_ns).astype(np.float64)
     return _delta_local(A, B)
 
 

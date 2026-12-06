@@ -2,7 +2,9 @@
 *.pyc
 build/
 dist/
-*.spec
 .venv/
 venv/
 reporte.html
+demos/muestras/
+demos/_estado/
+demos/capturas/
