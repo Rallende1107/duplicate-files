@@ -1,0 +1,10 @@
+REQ-006: base del proyecto versión 3 (desde cero)
+- CAMBIO-01: proyecto nuevo: main.py (3.0.0.dev0), core/, gui/, tests/, demos/,
+  dependencias con versión exacta (PySide6-Essentials 6.12.1)
+- CAMBIO-02: ventana principal PySide6 vacía, con título, icono y tamaño mínimo
+- CAMBIO-03: demos/demo.py N --foto --cerrar (captura solo la ventana propia)
+- CAMBIO-04: test que impide que core/ importe la interfaz
+- Contratos: ninguno todavía
+- Tests: 2/2
+- Demo: demos/demo.py 10
+Spec: 08_requerimientos/REQ-006_base_del_proyecto_v3_v2.0.md

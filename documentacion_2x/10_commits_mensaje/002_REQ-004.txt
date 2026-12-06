@@ -1,0 +1,13 @@
+REQ-004: suite de tests y reglas de selección en core/
+- CAMBIO-01: core/seleccion.py con las reglas de marcado como funciones puras
+  (reglas de preferencia, alcance, protección de carpetas, dejar uno por grupo,
+  por texto, por carpeta, invertir)
+- CAMBIO-02: gui/app.py delega en core.seleccion; sin cambio de comportamiento
+- CAMBIO-03: suite pytest (selección, motor regular e imagen, acciones con
+  undo, consola imgdupe, audio y vídeo con FFmpeg)
+- CAMBIO-04: test de arquitectura (imgdupe y core no importan la interfaz)
+- CAMBIO-05: recortado (D-04): la versión sigue en main.py
+- Contratos: sin cambio; los tests fijan _undo_*.json y el CSV
+- Tests: 68/68, cobertura 84 % sobre imgdupe.py y core/
+- Demo: demos/demo.py 0, 1, 3 (la 3 suma humo de marcado)
+Spec: 08_requerimientos/REQ-004_tests_y_reglas_de_seleccion_en_core_v1.0.md

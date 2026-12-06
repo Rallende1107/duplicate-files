@@ -1,0 +1,14 @@
+REQ-001/002/003: panel acoplado, vista previa lateral y reglas del Asistente
+- REQ-001: Asistente de Selección acoplado y redimensionable (divisor, tira de
+  iconos, secciones plegables, estado en ui.json)
+- REQ-002: vista previa lateral con dos variantes (Imagen / Comparar grupo)
+- REQ-003: reglas de preferencia ordenables en "Seleccionar por grupo" y
+  deshacer la última selección
+- Incluye trabajo anterior sin commit: DuplicateFiles.spec, icono, cambios en
+  core/engine.py, imgdupe.py, main.py y README
+- demos/: demo.py y ver.bat (demos 0, 1 y 3)
+- Se quita PLAN-v3.md (movido a la documentación, 09_archivo/)
+- Contratos: ui.json gana claves (aditivo); _undo y cache.db sin cambio
+- Tests: 0/0 (no hay suite; deuda en REQ-004)
+- Demo: demos/demo.py 0, 1, 3
+Spec: 08_requerimientos/REQ-001, REQ-002, REQ-003
