@@ -1,0 +1,56 @@
+"""Demos reales: abren la aplicacion en un estado concreto para mirarla.
+
+    python demos/demo.py N [--foto] [--cerrar]
+
+--foto    guarda demos/capturas/N-nombre.png (solo la ventana propia)
+--cerrar  cierra sola al terminar (humo: codigo 0 si no hubo errores)
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+
+from PySide6.QtCore import QTimer                      # noqa: E402
+from PySide6.QtWidgets import QApplication              # noqa: E402
+
+from gui.ventana import Ventana                         # noqa: E402
+
+# N -> (nombre, funcion que prepara la ventana)
+DEMOS = {
+    10: ("ventana-vacia", lambda ventana: None),
+}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("n", type=int, choices=sorted(DEMOS))
+    ap.add_argument("--foto", action="store_true")
+    ap.add_argument("--cerrar", action="store_true")
+    a = ap.parse_args()
+    nombre, preparar = DEMOS[a.n]
+
+    app = QApplication(sys.argv)
+    ventana = Ventana()
+    ventana.showMaximized()
+
+    def listo():
+        preparar(ventana)
+        if a.foto:
+            destino = RAIZ / "demos" / "capturas"
+            destino.mkdir(exist_ok=True)
+            archivo = destino / ("%d-%s.png" % (a.n, nombre))
+            if not ventana.grab().save(str(archivo)):
+                sys.exit("No se pudo guardar " + str(archivo))
+            print("captura:", archivo)
+        if a.cerrar:
+            app.quit()
+
+    QTimer.singleShot(500, listo)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
