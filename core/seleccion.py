@@ -1,11 +1,20 @@
-"""Asistente de Seleccion (REQ-008): que archivos se marcan de una vez.
+"""Que archivos se marcan de una vez: Asistente de Seleccion (REQ-008) y menu de fila
+(REQ-009), y que filas se quitan de la lista.
 
 Las marcas viven en el Resultado (core.analisis). Un protegido no se marca nunca. Lo
-observado en DCP esta en SPEC 12.12.
+observado en DCP esta en SPEC 12.12 y 12.14.
 """
 
 import ntpath
+import os
 from collections import defaultdict
+
+from core import rutas
+
+# alcances de marcar_donde (menu de fila)
+TIPO, CARPETA, ARBOL, UNIDAD = "tipo", "carpeta", "arbol", "unidad"
+FUERA_DE_CARPETA, FUERA_DE_ARBOL = "fuera_de_carpeta", "fuera_de_arbol"
+EN_CARPETA_CON_FUERA, EN_ARBOL_CON_FUERA = "en_carpeta_con_fuera", "en_arbol_con_fuera"
 
 TODOS_MENOS_UNO = "todos_menos_uno"     # se conserva uno por grupo
 SOLO_UNO = "solo_uno"                   # se marca uno por grupo
@@ -91,14 +100,62 @@ def invertir(resultado):
         resultado.marcar(a, not a.marcado)
 
 
+def marcar_donde(resultado, referencia, alcance, valor=True):
+    """Marca (o desmarca) segun el alcance.
+
+    `referencia` es un archivo para TIPO (cuenta su extension), una ruta de la unidad para
+    UNIDAD y una carpeta para los demas. "Fuera ... con duplicado dentro": los del grupo que
+    estan fuera de la carpeta (o de su arbol) si en el grupo hay alguno dentro; "en ... con
+    fuera", al reves.
+    """
+    arbol = alcance in (ARBOL, FUERA_DE_ARBOL, EN_ARBOL_CON_FUERA)
+    for grupo in resultado.grupos:
+        if alcance == TIPO:
+            tipo = ntpath.splitext(referencia)[1].lower()
+            elegidos = [a for a in grupo if ntpath.splitext(a.ruta)[1].lower() == tipo]
+        elif alcance == UNIDAD:
+            elegidos = [a for a in grupo if rutas.unidad(a.ruta) == rutas.unidad(referencia)]
+        else:
+            dentro = [a for a in grupo if rutas.dentro(a.ruta, referencia, arbol)]
+            fuera = [a for a in grupo if not rutas.dentro(a.ruta, referencia, arbol)]
+            if alcance in (CARPETA, ARBOL):
+                elegidos = dentro
+            elif alcance in (FUERA_DE_CARPETA, FUERA_DE_ARBOL):
+                elegidos = fuera if dentro else []
+            else:
+                elegidos = dentro if fuera else []
+        marcar_estos(resultado, elegidos, valor)
+
+
+def marcar_estos(resultado, archivos, valor=True):
+    for a in archivos:
+        resultado.marcar(a, valor)
+
+
+def quitar(resultado, archivos):
+    """Saca esos archivos de la lista (el disco no se toca) y, con ellos, los grupos que
+    quedan con menos de dos: un archivo solo ya no es un duplicado."""
+    fuera = {id(a) for a in archivos}
+    grupos = ([a for a in grupo if id(a) not in fuera] for grupo in resultado.grupos)
+    resultado.grupos = [g for g in grupos if len(g) > 1]
+
+
+def ausentes(resultado):
+    """Los archivos de la lista que ya no estan en el disco."""
+    return [a for a in _todos(resultado) if not os.path.isfile(a.ruta)]
+
+
 def marcas(resultado):
-    """Foto de las marcas, para deshacer."""
-    return [a.marcado for a in _todos(resultado)]
+    """Foto de las marcas, para deshacer: pares (archivo, marcado)."""
+    return [(a, a.marcado) for a in _todos(resultado)]
 
 
 def restaurar(resultado, foto):
-    for a, marcado in zip(_todos(resultado), foto):
-        resultado.marcar(a, marcado)
+    """Devuelve las marcas de la foto a los archivos que siguen en la lista."""
+    quedan = {id(a) for a in _todos(resultado)}
+    for a, marcado in foto:
+        if id(a) in quedan:
+            resultado.marcar(a, marcado)
 
 
 def _todos(resultado):

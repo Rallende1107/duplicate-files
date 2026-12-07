@@ -101,3 +101,55 @@ def test_subcarpetas_en_orden_y_sin_ocultas(tmp_path):
 def test_carpeta_ilegible_no_tiene_subcarpetas(tmp_path):
     assert rutas.subcarpetas(tmp_path / "no-existe") == []
     assert not rutas.tiene_subcarpetas(tmp_path / "no-existe")
+
+
+# ---- carpetas protegidas desde el menu de fila (REQ-009 CAMBIO-03) ----
+
+def test_proteger_alcanza_a_las_subcarpetas():
+    ordenes = rutas.ordenar([], r"C:\m\b", True)
+    assert rutas.protegido([], r"C:\m\b\x.png", ordenes)
+    assert rutas.protegido([], r"C:\m\B\n2\n3\x.png", ordenes)
+    assert not rutas.protegido([], r"C:\m\a\x.png", ordenes)
+    assert not rutas.protegido([], r"C:\m\bc\x.png", ordenes)
+
+
+def test_desproteger_una_subcarpeta_deja_protegida_la_superior():
+    ordenes = rutas.ordenar(rutas.ordenar([], r"C:\m\b", True), r"C:\m\b\n2\n3", False)
+    assert rutas.protegido([], r"C:\m\b\x.png", ordenes)
+    assert rutas.protegido([], r"C:\m\b\n2\x.png", ordenes)
+    assert not rutas.protegido([], r"C:\m\b\n2\n3\x.png", ordenes)
+
+
+def test_desproteger_la_superior_libera_todo_el_arbol():
+    ordenes = rutas.ordenar([], r"C:\m\b", True)
+    ordenes = rutas.ordenar(ordenes, r"C:\m\b\n2\n3", True)
+    ordenes = rutas.ordenar(ordenes, "c:\\M\\", False)
+    assert ordenes == [(r"c:\M", False)]        # la nueva tapa a las que tenia debajo
+    assert not rutas.protegido([], r"C:\m\b\x.png", ordenes)
+    assert not rutas.protegido([], r"C:\m\b\n2\n3\x.png", ordenes)
+
+
+def test_manda_la_ultima_orden():
+    ordenes = rutas.ordenar([], r"C:\m\b\n2", False)
+    ordenes = rutas.ordenar(ordenes, r"C:\m", True)
+    assert rutas.protegido([], r"C:\m\b\n2\x.png", ordenes)
+    ordenes = rutas.ordenar(ordenes, r"C:\m\b\n2", False)
+    assert not rutas.protegido([], r"C:\m\b\n2\x.png", ordenes)
+    assert rutas.protegido([], r"C:\m\b\x.png", ordenes)
+
+
+def test_desproteger_no_afecta_a_la_ruta_protegida():
+    lista = [RutaBusqueda(r"C:\m", protegida=True)]
+    ordenes = rutas.ordenar([], r"C:\m\b", False)
+    assert rutas.protegido(lista, r"C:\m\b\x.png", ordenes)
+
+
+def test_carpetas_protegidas_mal_formadas_se_ignoran():
+    assert rutas.ordenes_de_ajustes(None) == []
+    assert rutas.ordenes_de_ajustes({"ruta": "C:\\a"}) == []
+    leidas = rutas.ordenes_de_ajustes([
+        "C:\\a", {"ruta": ""}, {"ruta": "C:\\a"}, {"ruta": "C:\\a", "protegida": "si"},
+        {"ruta": "C:\\b", "protegida": True, "de_otra_version": 1},
+        {"ruta": "C:\\c", "protegida": False}])
+    assert leidas == [("C:\\b", True), ("C:\\c", False)]
+    assert rutas.ordenes_de_ajustes(rutas.ordenes_a_ajustes(leidas)) == leidas

@@ -176,3 +176,126 @@ def test_restaurar_devuelve_las_marcas_anteriores():
     seleccion.restaurar(r, foto)
     assert _marcados(r, 1) == ["a\\fecha2.txt"]
     assert r.marcados == 1
+
+
+# ---- menu de fila (REQ-009 CAMBIO-02 y 05) ----
+
+M = "C:\\m\\"
+
+
+def _lista():
+    """Cinco grupos: carpetas a\\ y b\\, la subcarpeta b\\n2\\n3\\ y otra unidad."""
+    def grupo(*rutas):
+        return [Archivo(r if ":" in r else M + r, 100, 0.0, 0.0, False) for r in rutas]
+    return Resultado(grupos=[
+        grupo("a\\azul.png", "b\\n2\\n3\\azul.PNG"),
+        grupo("a\\informe.txt", "b\\informe.txt"),
+        grupo("a\\rojo.png", "b\\rojo.png", "b\\n2\\n3\\rojo.png"),
+        grupo("a\\tono.wav", "D:\\x\\tono.wav"),
+        grupo("b\\solo.txt", "b\\solo2.txt"),
+    ])
+
+
+def _marcadas(r):
+    return [a.ruta.removeprefix(M) for g in r.grupos for a in g if a.marcado]
+
+
+def _donde(alcance, referencia=M + "b", valor=True, r=None):
+    r = r or _lista()
+    seleccion.marcar_donde(r, referencia, alcance, valor)
+    return _marcadas(r)
+
+
+def test_marcar_los_de_este_tipo():
+    assert _donde(seleccion.TIPO, M + "a\\azul.png") == [
+        "a\\azul.png", "b\\n2\\n3\\azul.PNG", "a\\rojo.png", "b\\rojo.png",
+        "b\\n2\\n3\\rojo.png"]                  # la extension, sin distinguir mayusculas
+
+
+def test_marcar_los_de_esta_carpeta():
+    assert _donde(seleccion.CARPETA) == ["b\\informe.txt", "b\\rojo.png", "b\\solo.txt",
+                                         "b\\solo2.txt"]
+
+
+def test_marcar_los_de_este_arbol():
+    assert _donde(seleccion.ARBOL) == ["b\\n2\\n3\\azul.PNG", "b\\informe.txt", "b\\rojo.png",
+                                       "b\\n2\\n3\\rojo.png", "b\\solo.txt", "b\\solo2.txt"]
+
+
+def test_marcar_los_de_esta_unidad():
+    assert _donde(seleccion.UNIDAD, "d:\\otra\\cosa.txt") == ["D:\\x\\tono.wav"]
+
+
+def test_marcar_fuera_de_la_carpeta_con_duplicado_dentro():
+    assert _donde(seleccion.FUERA_DE_CARPETA) == ["a\\informe.txt", "a\\rojo.png",
+                                                  "b\\n2\\n3\\rojo.png"]
+
+
+def test_marcar_fuera_del_arbol_con_duplicado_dentro():
+    assert _donde(seleccion.FUERA_DE_ARBOL) == ["a\\azul.png", "a\\informe.txt", "a\\rojo.png"]
+
+
+def test_marcar_los_de_la_carpeta_con_duplicado_fuera():
+    assert _donde(seleccion.EN_CARPETA_CON_FUERA) == ["b\\informe.txt", "b\\rojo.png"]
+
+
+def test_marcar_los_del_arbol_con_duplicado_fuera():
+    assert _donde(seleccion.EN_ARBOL_CON_FUERA) == [
+        "b\\n2\\n3\\azul.PNG", "b\\informe.txt", "b\\rojo.png", "b\\n2\\n3\\rojo.png"]
+
+
+def test_desmarcar_con_los_mismos_alcances():
+    r = _lista()
+    seleccion.invertir(r)                       # todo marcado
+    assert _donde(seleccion.ARBOL, valor=False, r=r) == [
+        "a\\azul.png", "a\\informe.txt", "a\\rojo.png", "a\\tono.wav", "D:\\x\\tono.wav"]
+    assert _donde(seleccion.TIPO, M + "a\\tono.wav", valor=False, r=r) == [
+        "a\\azul.png", "a\\informe.txt", "a\\rojo.png"]
+
+
+def test_marcar_y_desmarcar_los_seleccionados():
+    r = _lista()
+    elegidos = [r.grupos[0][0], r.grupos[2][1]]
+    seleccion.marcar_estos(r, elegidos)
+    assert _marcadas(r) == ["a\\azul.png", "b\\rojo.png"]
+    seleccion.marcar_estos(r, elegidos[:1], False)
+    assert _marcadas(r) == ["b\\rojo.png"]
+
+
+def test_protegido_no_se_marca_desde_el_menu():
+    r = _lista()
+    r.grupos[1][1].protegido = True             # b\informe.txt
+    assert "b\\informe.txt" not in _donde(seleccion.CARPETA, r=r)
+    seleccion.marcar_estos(r, r.grupos[1])
+    assert _marcadas(r).count("b\\informe.txt") == 0
+
+
+def test_quitar_deja_fuera_los_grupos_de_uno():
+    r = _lista()
+    seleccion.quitar(r, [r.grupos[1][0], r.grupos[2][0]])
+    assert [[a.ruta.removeprefix(M) for a in g] for g in r.grupos][1:3] == [
+        ["b\\rojo.png", "b\\n2\\n3\\rojo.png"], ["a\\tono.wav", "D:\\x\\tono.wav"]]
+    assert len(r.grupos) == 4                   # el de "informe" quedo con uno y se fue
+
+
+def test_quitar_conserva_el_numero_de_los_grupos():
+    r = _lista()
+    seleccion.quitar(r, r.grupos[1] + r.grupos[2][:2])
+    assert [g[0].grupo for g in r.grupos] == [1, 4, 5]
+
+
+def test_quitar_actualiza_archivos_y_bytes_en_grupos():
+    r = _lista()
+    assert (r.en_grupos, r.bytes_en_grupos) == (11, 1100)
+    seleccion.quitar(r, r.grupos[1] + r.grupos[2][:1])
+    assert (r.en_grupos, r.bytes_en_grupos, r.originales) == (8, 800, 4)
+
+
+def test_deshacer_tras_quitar_no_marca_otros_archivos():
+    r = _lista()
+    r.marcar(r.grupos[2][0])                    # a\rojo.png, a mano
+    foto = seleccion.marcas(r)
+    seleccion.marcar_donde(r, M + "b", seleccion.ARBOL)
+    seleccion.quitar(r, r.grupos[0])            # se va el primer grupo: las filas se corren
+    seleccion.restaurar(r, foto)
+    assert _marcadas(r) == ["a\\rojo.png"]

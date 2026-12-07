@@ -218,10 +218,10 @@ class Asistente(QFrame):
         self._cuerpo.addWidget(self.deshacer, 0, Qt.AlignmentFlag.AlignHCenter)
         self.desmarcar = QPushButton("Desmarcar todo")
         self.desmarcar.setIcon(icono("eraser", tema.TEXT_SECONDARY, 18))
-        self.desmarcar.clicked.connect(lambda: self._operar(seleccion.desmarcar_todo))
+        self.desmarcar.clicked.connect(lambda: self.operar(seleccion.desmarcar_todo))
         self.invertir = QPushButton("Invertir marcas de selección")
         self.invertir.setIcon(icono("refresh-cw", tema.TEXT_SECONDARY, 18))
-        self.invertir.clicked.connect(lambda: self._operar(seleccion.invertir))
+        self.invertir.clicked.connect(lambda: self.operar(seleccion.invertir))
         fila = QHBoxLayout()
         fila.setSpacing(8)
         fila.addWidget(self.desmarcar)
@@ -265,8 +265,9 @@ class Asistente(QFrame):
 
     # ---- operaciones ----
 
-    def _operar(self, operacion):
-        """Guarda las marcas de antes, opera y avisa a la lista."""
+    def operar(self, operacion):
+        """Guarda las marcas de antes, opera y avisa a la lista; tambien lo usa el menu de
+        fila (REQ-009)."""
         if self.resultado is None:
             return
         foto = seleccion.marcas(self.resultado)
@@ -277,7 +278,7 @@ class Asistente(QFrame):
     def _seleccionar(self):
         reglas = [r.par() for r in self.reglas if r.casilla.isChecked()]
         estrategia, dejar = self.estrategia.currentData(), self.dejar_marcas.isChecked()
-        self._operar(lambda r: seleccion.por_grupo(r, estrategia, reglas, dejar))
+        self.operar(lambda r: seleccion.por_grupo(r, estrategia, reglas, dejar))
 
     def _deshacer(self):
         seleccion.restaurar(self.resultado, self._foto)
