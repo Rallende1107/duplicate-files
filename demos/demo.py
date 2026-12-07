@@ -16,11 +16,15 @@ sys.path.insert(0, str(RAIZ))
 from PySide6.QtCore import QTimer                      # noqa: E402
 from PySide6.QtWidgets import QApplication              # noqa: E402
 
+from gui import tema                                    # noqa: E402
 from gui.ventana import Ventana                         # noqa: E402
+
+from galeria import galeria                             # noqa: E402
 
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
+    11: ("galeria-de-componentes", galeria),
 }
 
 
@@ -33,11 +37,13 @@ def main():
     nombre, preparar = DEMOS[a.n]
 
     app = QApplication(sys.argv)
+    tema.aplicar(app)
     ventana = Ventana()
     ventana.showMaximized()
 
     def listo():
         preparar(ventana)
+        app.processEvents()             # que lo recien armado se acomode antes de la foto
         if a.foto:
             destino = RAIZ / "demos" / "capturas"
             destino.mkdir(exist_ok=True)
