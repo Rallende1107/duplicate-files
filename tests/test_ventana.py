@@ -17,10 +17,10 @@ TODAS = ["inicio", "criterios", "ubicacion", "analizar", "archivos", "carpetas",
 
 
 @pytest.fixture
-def ventana():
+def ventana(tmp_path):
     app = QApplication.instance() or QApplication([])
     tema.aplicar(app)
-    return Ventana()
+    return Ventana(tmp_path)
 
 
 def _visibles(ventana):

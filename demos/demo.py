@@ -8,6 +8,7 @@
 
 import argparse
 import sys
+import tempfile
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -21,12 +22,18 @@ from gui.ventana import Ventana                         # noqa: E402
 
 from galeria import galeria                             # noqa: E402
 
+def criterios(ventana):
+    ventana.pestanas["criterios"].click()
+    ventana.criterios.avanzada.setChecked(True)
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
     11: ("galeria-de-componentes", galeria),
     12: ("banda-sin-resultados", lambda ventana: None),
     13: ("banda-con-resultados", lambda ventana: ventana.fijar_recuentos(576, 11)),
+    14: ("criterios", criterios),
 }
 
 
@@ -40,7 +47,8 @@ def main():
 
     app = QApplication(sys.argv)
     tema.aplicar(app)
-    ventana = Ventana()
+    temporal = tempfile.TemporaryDirectory()     # los ajustes de la demo no tocan los reales
+    ventana = Ventana(temporal.name)
     ventana.showMaximized()
 
     def listo():

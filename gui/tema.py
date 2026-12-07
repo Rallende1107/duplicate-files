@@ -117,6 +117,10 @@ Pestana {{
 }}
 Pestana:hover {{ border-color: {BORDER_CONTROL}; }}
 Pestana:checked {{ background: {STATE_ACTIVE}; }}
+Expansor {{ border: none; background: transparent; padding: 0; text-align: left; }}
+Opcion {{ border: 1px solid transparent; border-radius: {RADIUS_BUTTON}px; }}
+Opcion[elegida="true"] {{ background: {STATE_ACTIVE}; border-color: {BORDER_BUTTON}; }}
+Criterios #panel {{ border: 1px solid {BORDER_BUTTON}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 
