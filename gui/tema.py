@@ -26,6 +26,7 @@ BRAND_SECONDARY = "#008B8B"
 BRAND_DANGER = "#CD5C5C"
 # color.state
 STATE_ACTIVE = "#FFFFBB"
+STATE_GROUP_ALT = "#ADD8E6"         # grupos alternos de la lista de duplicados
 STATE_MENU_HOVER = "#FFFFE0"
 STATE_DROPDOWN_SELECTED = "#CBE8F6"
 STATE_BUTTON_HOVER_BORDER = "#FF6D52"
@@ -106,6 +107,10 @@ PHASE_ROW_HEIGHT = 26
 PHASE_BAR_HEIGHT = 6
 CHART_DIAMETER = 400
 CHART_TAB_HEIGHT = 42
+STATUS_BAR_HEIGHT = 32              # Archivos duplicados: medidas leidas de 08k y 13d
+SIDE_ICON_BUTTON = 40
+LIST_MODE_BUTTON = 32
+RESULT_COLUMN_WIDTHS = (24, 225, 550, 150, 30, 150, 150, 150, 150, 150)
 RADIUS_SECTION_HEADER = 4
 RADIUS_BUTTON = 3
 
@@ -120,6 +125,8 @@ def _hoja():
     v["alto_conmutador"] = TOGGLE_HEIGHT - 2
     v["alto_flecha"] = ARROW_BUTTON_HEIGHT - 2
     v["alto_pestana_grafico"] = CHART_TAB_HEIGHT - 1
+    v["lado_lateral"] = SIDE_ICON_BUTTON - 2
+    v["lado_modo"] = LIST_MODE_BUTTON - 2
     return """
 QPushButton {{
     min-height: {alto_boton}px; max-height: {alto_boton}px; padding: 0 8px;
@@ -199,6 +206,38 @@ BarraFase {{
     background: {STATE_METER_TRACK}; border: none; border-radius: 0;
 }}
 BarraFase::chunk {{ background: {BRAND_SECONDARY}; }}
+Duplicados #rotuloPagina {{
+    background: {BRAND_PRIMARY}; color: {TEXT_ON_BRAND}; font-weight: bold;
+    font-size: {FONT_SECTION_HEADER}px; padding: 3px 12px;
+    border-radius: {RADIUS_SECTION_HEADER}px;
+}}
+Duplicados #lateral {{
+    min-height: {lado_lateral}px; max-height: {lado_lateral}px;
+    min-width: {lado_lateral}px; max-width: {lado_lateral}px;
+    padding: 0; font-size: 22px; border-color: {BORDER_CONTROL};
+}}
+Duplicados #modo {{
+    min-width: {lado_modo}px; max-width: {lado_modo}px; padding: 0;
+    border-color: {BORDER_CONTROL};
+}}
+Duplicados #modo:checked {{ background: {STATE_ACTIVE}; }}
+Duplicados #modo:hover {{ border-color: {BORDER_CONTROL}; }}
+Duplicados #desplegable {{ padding-right: 22px; border-color: {BORDER_CONTROL}; }}
+Duplicados #desplegable::menu-indicator {{
+    image: url({url}/flecha-abajo.svg); width: 10px; height: 6px;
+    subcontrol-position: right center; right: 8px;
+}}
+Duplicados #mensaje {{ font-weight: bold; }}
+Duplicados QTableView {{ border: none; }}
+Duplicados QHeaderView::section {{ border-bottom: 1px solid {TEXT_PRIMARY}; }}
+BarraEstado {{ background: {BRAND_PRIMARY}; }}
+BarraEstado QLabel {{ color: {TEXT_ON_BRAND}; }}
+BarraEstado #cifra {{ font-weight: bold; }}
+BarraEstado #seleccion {{
+    background: {BACKGROUND_CONTENT}; border: 1px solid {BORDER_CONTROL};
+    border-radius: {RADIUS_BUTTON}px;
+}}
+BarraEstado #seleccion QLabel {{ color: {ICON_BLUE}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 

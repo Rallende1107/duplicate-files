@@ -1,4 +1,4 @@
-"""Analisis de contenido exacto en Modo Regular (REQ-006).
+"""Analisis de contenido exacto en Modo Regular (REQ-006) y marcas del resultado (REQ-007).
 
 Recorre las rutas incluidas, agrupa por tamano y confirma por contenido: hash del tramo
 inicial y hash completo con el metodo elegido, o comparacion Byte-to-Byte. Un archivo o
@@ -65,6 +65,8 @@ class Archivo:
     creado: float
     modificado: float
     protegido: bool
+    marcado: bool = False
+    hash: str = ""              # el completo; vacio con Byte-to-Byte
 
 
 @dataclass
@@ -76,6 +78,7 @@ class Resultado:
     grupos: list = field(default_factory=list)          # listas de dos o mas Archivo
     omitidos: list = field(default_factory=list)
     segundos: float = 0.0
+    terminado: float = 0.0      # fecha y hora en que acabo (time.time)
 
     @property
     def en_grupos(self):
@@ -96,6 +99,18 @@ class Resultado:
     @property
     def restantes(self):
         return self.archivos - self.en_grupos
+
+    @property
+    def marcados(self):
+        return sum(a.marcado for g in self.grupos for a in g)
+
+    @property
+    def bytes_marcados(self):
+        return sum(a.tamano for g in self.grupos for a in g if a.marcado)
+
+    def marcar(self, archivo, valor=True):
+        """Marca o desmarca; un archivo protegido no se marca nunca."""
+        archivo.marcado = bool(valor) and not archivo.protegido
 
     def tipos(self):
         """(extension, bytes) de mayor a menor tamano."""
@@ -150,9 +165,11 @@ def analizar(rutas, metodo, progreso=None, control=None, listado=None):
                     break
     except _Cancelado:
         return None
+    # los grupos de una carpeta van antes que los de sus subcarpetas (REQ-007 D-06)
     r.grupos = sorted((sorted(c, key=lambda a: ntpath.normcase(a.ruta)) for c in conjuntos),
-                      key=lambda g: ntpath.normcase(g[0].ruta))
+                      key=lambda g: ntpath.split(ntpath.normcase(g[0].ruta)))
     r.segundos = time.monotonic() - inicio - control.pausado
+    r.terminado = time.time()
     return r
 
 
@@ -218,6 +235,8 @@ def _por_hash(conjuntos, metodo, limite, plantilla, fases, control, omitidos):
                 if os.path.getsize(a.ruta) != a.tamano:
                     raise OSError("cambio de tamano")
                 valor[a.ruta] = hashes.hash_de_archivo(a.ruta, metodo, limite)
+                if limite is None:
+                    a.hash = valor[a.ruta]
             except OSError:
                 omitidos.append(a.ruta)
             fases.avance(n, len(lote))

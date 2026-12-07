@@ -74,6 +74,34 @@ def buscando(ventana, lento=False):
     while pagina.estado:
         QApplication.processEvents()
 
+def duplicados(ventana):
+    """Como SPEC 12: dos carpetas gemelas de 14 archivos, una protegida y la otra marcada."""
+    ventana._temporal = tempfile.TemporaryDirectory()
+    raiz = Path(ventana._temporal.name) / "game"
+    nombres = ("backgroundhovermouse_idle", "gallery_ground_rectangles", "keyboard",
+               "keyboard2", "main_menu_title", "mousehovermainmenu_idle", "yesno_are_you_sure",
+               "yesno_delete_save", "yesno_loading", "yesno_main_menu", "yesno_overwrite_save",
+               "yesno_quit")
+    for carpeta in ("gui", "gui - copia"):
+        for i, nombre in enumerate(nombres):
+            (raiz / carpeta).mkdir(parents=True, exist_ok=True)
+            (raiz / carpeta / (nombre + ".png")).write_bytes(bytes([i]) * 9000 * (i + 3))
+        for i, sub in enumerate(("overlay", "phone/overlay")):
+            (raiz / carpeta / sub).mkdir(parents=True)
+            (raiz / carpeta / sub / "main_menu.png").write_bytes(bytes([50 + i]) * 39000)
+    ventana.ubicacion.anadir(raiz)
+    ventana.ubicacion.conmutar(ventana.ubicacion.anadir(raiz / "gui"), "protegida")
+    ventana.buscando.analizar()
+    while ventana.buscando.estado:
+        QApplication.processEvents()
+    pagina = ventana.duplicados
+    for fila in range(pagina.modelo.rowCount()):
+        if not pagina.modelo.archivo(fila).protegido:
+            pagina.modelo.conmutar(fila)
+    pagina.lista.selectRow(1)
+    ventana.pestanas["archivos"].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -83,6 +111,7 @@ DEMOS = {
     14: ("criterios", criterios),
     15: ("ubicacion", ubicacion),
     16: ("buscando", buscando),
+    17: ("archivos-duplicados", duplicados),
 }
 
 

@@ -1,4 +1,4 @@
-"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005, REQ-006).
+"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005 a REQ-007).
 
 Cada pagina llega con su REQ; las que faltan estan vacias.
 """
@@ -14,6 +14,7 @@ from gui import tema
 from gui.buscando import Buscando
 from gui.componentes import imagen
 from gui.criterios import Criterios
+from gui.duplicados import Duplicados
 from gui.ubicacion import Ubicacion
 from main import __app_name__
 
@@ -153,8 +154,9 @@ class Ventana(QMainWindow):
         self.ubicacion = Ubicacion(carpeta_ajustes)
         self.buscando = Buscando(self.criterios, self.ubicacion, carpeta_ajustes)
         self.buscando.cambio.connect(self._al_cambiar_el_analisis)
+        self.duplicados = Duplicados(carpeta_ajustes)
         paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion,
-                   "analizar": self.buscando}
+                   "analizar": self.buscando, "archivos": self.duplicados}
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
             p = Pestana(titulo, subtitulo, nombre_icono, color)
             self.pestanas[clave] = p
@@ -209,6 +211,7 @@ class Ventana(QMainWindow):
         self.fijar_analisis(pagina.estado)
         if pagina.estado is None:
             archivos = pagina.resultado.en_grupos if pagina.resultado else 0
+            self.duplicados.fijar(pagina.resultado)
             self.fijar_recuentos(archivos, 0)
             if archivos and pagina.ir_a_resultados.isChecked():
                 self.pestanas["archivos"].setChecked(True)
