@@ -1,23 +1,28 @@
 """Pagina Archivos duplicados (REQ-007): lista de grupos, marcas a mano y barra de estado.
 
 Las marcas viven en el resultado (core.analisis); aqui solo se pinta y se pide marcar. El
-panel del Asistente de Seleccion (REQ-008) esta en gui.asistente. Filtros, los otros modos
-de lista y los demas paneles laterales van deshabilitados hasta su REQ (plan DC-10).
+panel del Asistente de Seleccion (REQ-008) esta en gui.asistente y el menu de fila (REQ-009)
+en gui.menu_fila; sus entradas y los atajos llaman a los metodos de Duplicados. Filtros, los
+otros modos de lista y los demas paneles laterales van deshabilitados hasta su REQ (plan
+DC-10).
 """
 
 import ctypes
 import functools
 import ntpath
+import os
+import subprocess
 import time
 
-from PySide6.QtCore import QAbstractTableModel, QFileInfo, QModelIndex, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QPen
-from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                               QMenu, QPushButton, QStyledItemDelegate, QTableView,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import (QAbstractTableModel, QFileInfo, QItemSelectionModel, QModelIndex,
+                            QSize, Qt, Signal)
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPen, QShortcut
+from PySide6.QtWidgets import (QApplication, QFileIconProvider, QFrame, QHBoxLayout,
+                               QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
+                               QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
-from core import ajustes, formato, rutas
-from gui import tema
+from core import ajustes, formato, rutas, seleccion
+from gui import menu_fila, tema
 from gui.asistente import Asistente
 from gui.componentes import icono, imagen
 
@@ -66,6 +71,37 @@ def tipo_de_archivo(extension):
     return ("Archivo " + extension[1:].upper()).strip()
 
 
+class _Ejecucion(ctypes.Structure):
+    """SHELLEXECUTEINFOW, para pedir el dialogo Propiedades de Windows."""
+    _fields_ = [("tamano", ctypes.c_uint32), ("mascara", ctypes.c_ulong),
+                ("ventana", ctypes.c_void_p), ("verbo", ctypes.c_wchar_p),
+                ("archivo", ctypes.c_wchar_p), ("parametros", ctypes.c_wchar_p),
+                ("carpeta", ctypes.c_wchar_p), ("mostrar", ctypes.c_int),
+                ("instancia", ctypes.c_void_p), ("lista", ctypes.c_void_p),
+                ("clase", ctypes.c_wchar_p), ("clave", ctypes.c_void_p),
+                ("tecla", ctypes.c_uint32), ("icono", ctypes.c_void_p),
+                ("proceso", ctypes.c_void_p)]
+
+
+# Las tres abren otra ventana de Windows; ninguna modifica el archivo.
+
+def _abrir(ruta):
+    os.startfile(ruta)
+
+
+def _explorador(ruta):
+    subprocess.Popen('explorer /select,"%s"' % ruta)
+
+
+def _propiedades(ruta):
+    por_lista_de_ids, normal = 0xC, 1
+    info = _Ejecucion(mascara=por_lista_de_ids, verbo="properties", archivo=ruta,
+                      mostrar=normal)
+    info.tamano = ctypes.sizeof(info)
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
+        raise OSError("sin propiedades")
+
+
 class Modelo(QAbstractTableModel):
     """Una fila por archivo, grupo tras grupo, sobre un Resultado."""
 
@@ -74,7 +110,7 @@ class Modelo(QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self.resultado = None
-        self._filas = []                # (archivo, numero de grupo desde 1)
+        self._filas = []                # los archivos, grupo tras grupo
         self.sombreado_filas = False
         self.sombreado_grupos = True
         self._iconos = {}               # extension -> icono de Windows
@@ -84,9 +120,25 @@ class Modelo(QAbstractTableModel):
     def fijar(self, resultado):
         self.beginResetModel()
         self.resultado = resultado
-        self._filas = [(a, n) for n, grupo in enumerate(resultado.grupos if resultado else (), 1)
-                       for a in grupo]
+        self._filas = [a for grupo in (resultado.grupos if resultado else ()) for a in grupo]
         self.endResetModel()
+        self.marcas.emit()
+
+    def sincronizar(self):
+        """Saca las filas de los archivos que ya no estan en el resultado. No reinicia la
+        lista: las filas que quedan conservan la seleccion."""
+        quedan = {id(a) for grupo in self.resultado.grupos for a in grupo}
+        fila = len(self._filas)
+        while fila:
+            fin = fila
+            while fila and id(self._filas[fila - 1]) not in quedan:
+                fila -= 1
+            if fila < fin:
+                self.beginRemoveRows(QModelIndex(), fila, fin - 1)
+                del self._filas[fila:fin]
+                self.endRemoveRows()
+            else:
+                fila -= 1
         self.marcas.emit()
 
     def fijar_sombreados(self, filas, grupos):
@@ -104,10 +156,14 @@ class Modelo(QAbstractTableModel):
         self.marcas.emit()
 
     def archivo(self, fila):
-        return self._filas[fila][0]
+        return self._filas[fila]
 
     def empieza_grupo(self, fila):
-        return fila > 0 and self._filas[fila][1] != self._filas[fila - 1][1]
+        return fila > 0 and self._filas[fila].grupo != self._filas[fila - 1].grupo
+
+    def linea_de_grupo(self, fila):
+        """La linea negra sobre el grupo: solo con el sombreado de grupos (17c)."""
+        return self.sombreado_grupos and self.empieza_grupo(fila)
 
     def conmutar(self, fila):
         """Marca o desmarca el archivo de la fila; el resultado decide si se puede."""
@@ -117,14 +173,14 @@ class Modelo(QAbstractTableModel):
         self.marcas.emit()
 
     def fondo(self, fila):
-        if self.sombreado_grupos and self._filas[fila][1] % 2 == 0:
+        if self.sombreado_grupos and self._filas[fila].grupo % 2 == 0:
             return tema.STATE_GROUP_ALT
         if self.sombreado_filas and fila % 2:
             return tema.BACKGROUND_PANEL_MUTED
         return tema.BACKGROUND_CONTENT
 
     def texto(self, fila, columna):
-        a, grupo = self._filas[fila]
+        a = self._filas[fila]
         if columna == NOMBRE:
             return ntpath.basename(a.ruta)
         if columna == RUTA:
@@ -132,7 +188,7 @@ class Modelo(QAbstractTableModel):
         if columna == UNIDAD:
             return rutas.unidad(a.ruta)
         if columna == GRUPO:
-            return str(grupo)
+            return str(a.grupo)
         if columna == TAMANO:
             return formato.tamano(a.tamano)
         if columna == CREADO:
@@ -214,7 +270,7 @@ class _Delegado(QStyledItemDelegate):
 
     def paint(self, pintor, opcion, indice):
         super().paint(pintor, opcion, indice)
-        if indice.model().empieza_grupo(indice.row()):
+        if indice.model().linea_de_grupo(indice.row()):
             pintor.save()
             pintor.setPen(QPen(QColor(tema.TEXT_PRIMARY), 1))
             pintor.drawLine(opcion.rect.topLeft(), opcion.rect.topRight())
@@ -263,9 +319,12 @@ class BarraEstado(QFrame):
 
 
 class Duplicados(QWidget):
+    lista_cambiada = Signal()       # se quitaron filas: cambia el recuento de la pestana
+
     def __init__(self, carpeta_ajustes=None):
         super().__init__()
         self._carpeta = carpeta_ajustes
+        self.menu = None                # el menu de fila abierto por ultima vez
         self.modelo = Modelo()
         self.lista = self._lista()
         self.barra = BarraEstado()
@@ -276,6 +335,23 @@ class Duplicados(QWidget):
         self.lista.clicked.connect(self._al_pulsar)
         self.lista.selectionModel().selectionChanged.connect(self._al_seleccionar)
         self.modelo.modelReset.connect(self._al_seleccionar)
+        self.lista.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.lista.customContextMenuRequested.connect(self._al_pedir_menu)
+        self.lista.doubleClicked.connect(lambda i: i.column() != CASILLA and self.abrir())
+        self.atajos = {}                # Supr, F2, F4 y Ctrl+H llegan con su REQ (D-04)
+        for teclas, hacer in (
+                ("Return", self.abrir), ("Enter", self.abrir),
+                ("Ctrl+Return", self._con_una(self.mostrar_carpeta)),
+                ("Ctrl+Enter", self._con_una(self.mostrar_carpeta)),
+                ("Shift+Del", self.quitar_seleccionados), ("Ctrl+Del", self.quitar_marcados),
+                ("Ctrl+Shift+Del", self._con_una(self.quitar_arbol)),
+                ("F6", lambda: self.copiar("todo")), ("Ctrl+F6", lambda: self.copiar("ruta")),
+                ("Shift+F6", lambda: self.copiar("nombre")), ("F5", self.actualizar_lista),
+                ("Ctrl+P", self.propiedades)):
+            atajo = QShortcut(QKeySequence(teclas), self.lista)
+            atajo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            atajo.activated.connect(hacer)
+            self.atajos[teclas] = atajo
 
         centro = QHBoxLayout()
         centro.setContentsMargins(4, 0, 4, 0)
@@ -291,9 +367,14 @@ class Duplicados(QWidget):
         pagina.addWidget(self.barra)
 
         datos = ajustes.leer(self._carpeta)
-        self.sombreado_filas.setChecked(datos.get("sombreado_filas") is True)
-        self.sombreado_grupos.setChecked(datos.get("sombreado_grupos") is not False)
+        grupos = datos.get("sombreado_grupos") is not False
+        self.sombreado_grupos.setChecked(grupos)        # si vienen los dos, gana el de grupos
+        self.sombreado_filas.setChecked(datos.get("sombreado_filas") is True and not grupos)
         self._aplicar_sombreados()
+        self.sombreado_filas.toggled.connect(       # son excluyentes (17c)
+            lambda marcado: marcado and self.sombreado_grupos.setChecked(False))
+        self.sombreado_grupos.toggled.connect(
+            lambda marcado: marcado and self.sombreado_filas.setChecked(False))
         self.sombreado_filas.toggled.connect(self._al_cambiar_los_sombreados)
         self.sombreado_grupos.toggled.connect(self._al_cambiar_los_sombreados)
         self._abrir_asistente(datos.get("asistente_abierto") is not False, recordar=False)
@@ -412,6 +493,136 @@ class Duplicados(QWidget):
     def _al_pulsar(self, indice):
         if indice.column() == CASILLA:
             self.modelo.conmutar(indice.row())
+
+    # ---- menu de fila y atajos (REQ-009) ----
+
+    def menu_de(self, fila):
+        """El menu de esa fila. Si no estaba seleccionada pasa a ser la unica; si lo
+        estaba, la seleccion se conserva (SPEC 12.14)."""
+        indice = self.modelo.index(fila, NOMBRE)
+        seleccion_de_filas = self.lista.selectionModel()
+        if not seleccion_de_filas.isRowSelected(fila):
+            seleccion_de_filas.select(indice, QItemSelectionModel.SelectionFlag.ClearAndSelect
+                                      | QItemSelectionModel.SelectionFlag.Rows)
+        seleccion_de_filas.setCurrentIndex(indice, QItemSelectionModel.SelectionFlag.NoUpdate)
+        if self.menu is not None:
+            self.menu.deleteLater()
+        self.menu = menu_fila.menu(self)
+        return self.menu
+
+    def _al_pedir_menu(self, punto):
+        indice = self.lista.indexAt(punto)
+        if indice.isValid():
+            self.menu_de(indice.row()).popup(self.lista.viewport().mapToGlobal(punto))
+
+    def seleccionados(self):
+        """Los archivos de las filas seleccionadas, en el orden de la lista."""
+        filas = sorted(i.row() for i in self.lista.selectionModel().selectedRows())
+        return [self.modelo.archivo(f) for f in filas]
+
+    def actual(self):
+        """El archivo de la "fila pulsada": la fila actual si esta seleccionada."""
+        elegidos = self.seleccionados()
+        indice = self.lista.currentIndex()
+        if indice.isValid() and any(a is self.modelo.archivo(indice.row()) for a in elegidos):
+            return self.modelo.archivo(indice.row())
+        return elegidos[0] if elegidos else None
+
+    def _con_una(self, hacer):
+        """Para los atajos de entradas que el menu de varias filas no tiene (D-11)."""
+        return lambda: len(self.seleccionados()) == 1 and hacer()
+
+    def _con_los_que_se_puede(self, archivos, hacer):
+        fallan = []
+        for a in archivos:
+            try:
+                if not os.path.isfile(a.ruta):
+                    raise OSError("no existe")
+                hacer(a.ruta)
+            except OSError:
+                fallan.append(a.ruta)
+        if fallan:
+            self._avisar("No se pudo abrir:\n%s\n\nPuede que el archivo ya no exista."
+                         % "\n".join(fallan))
+
+    def _avisar(self, texto):
+        QMessageBox.warning(self, self.window().windowTitle(), texto)
+
+    def abrir(self):
+        """Cada fila seleccionada, con el programa asociado en Windows."""
+        self._con_los_que_se_puede(self.seleccionados(), _abrir)
+
+    def mostrar_carpeta(self):
+        if self.actual():
+            self._con_los_que_se_puede([self.actual()], _explorador)
+
+    def propiedades(self):
+        if self.actual():
+            self._con_los_que_se_puede([self.actual()], _propiedades)
+
+    def copiar(self, que):
+        """Al portapapeles, una linea por fila: "todo" (ruta y nombre), "ruta" o "nombre"."""
+        parte = {"todo": lambda r: r, "nombre": ntpath.basename,
+                 "ruta": lambda r: ntpath.dirname(r).rstrip("\\") + "\\"}[que]
+        elegidos = self.seleccionados()
+        if elegidos:
+            QApplication.clipboard().setText("\n".join(parte(a.ruta) for a in elegidos))
+
+    def marcar_donde(self, referencia, alcance, valor=True):
+        self.panel.operar(lambda r: seleccion.marcar_donde(r, referencia, alcance, valor))
+
+    def marcar_seleccionados(self, valor=True):
+        elegidos = self.seleccionados()
+        self.panel.operar(lambda r: seleccion.marcar_estos(r, elegidos, valor))
+
+    def desmarcar_todo(self):
+        self.panel.operar(seleccion.desmarcar_todo)
+
+    def invertir(self):
+        self.panel.operar(seleccion.invertir)
+
+    def proteger(self, carpeta, valor=True):
+        """Protege o desprotege la carpeta con sus subcarpetas; se recuerda en los ajustes.
+
+        La proteccion de la ruta de busqueda se lee de las rutas guardadas en este momento.
+        """
+        datos = ajustes.leer(self._carpeta)
+        ordenes = rutas.ordenar(rutas.ordenes_de_ajustes(datos.get("carpetas_protegidas")),
+                                carpeta, valor)
+        datos["carpetas_protegidas"] = rutas.ordenes_a_ajustes(ordenes)
+        ajustes.guardar(datos, self._carpeta)
+        de_busqueda = rutas.de_ajustes(datos.get("rutas"))
+        self.panel.operar(lambda r: r.proteger(carpeta, de_busqueda, ordenes))
+
+    def _quitar(self, archivos):
+        """Quita filas de la lista; el disco no se toca."""
+        if not archivos:
+            return
+        seleccion.quitar(self.modelo.resultado, archivos)
+        self.modelo.sincronizar()
+        self.barra.fijar(self.modelo.resultado)
+        self._al_seleccionar()
+        self.lista_cambiada.emit()
+
+    def quitar_seleccionados(self):
+        self._quitar(self.seleccionados())
+
+    def quitar_marcados(self):
+        resultado = self.modelo.resultado
+        self._quitar([a for g in resultado.grupos for a in g if a.marcado] if resultado else [])
+
+    def quitar_arbol(self, carpeta=None):
+        """Las filas de la carpeta (por defecto, la de la fila pulsada) y sus subcarpetas."""
+        if carpeta is None and self.actual():
+            carpeta = ntpath.dirname(self.actual().ruta)
+        if carpeta:
+            self._quitar([a for g in self.modelo.resultado.grupos for a in g
+                          if rutas.dentro(a.ruta, carpeta)])
+
+    def actualizar_lista(self):
+        """Quita las filas de los archivos que ya no estan en el disco; no analiza."""
+        if self.modelo.resultado is not None:
+            self._quitar(seleccion.ausentes(self.modelo.resultado))
 
     def _abrir_asistente(self, abierto, recordar=True):
         """Los dos botones y la "✕" del panel lo abren y lo cierran; se recuerda (D-07)."""

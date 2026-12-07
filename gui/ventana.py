@@ -155,6 +155,7 @@ class Ventana(QMainWindow):
         self.buscando = Buscando(self.criterios, self.ubicacion, carpeta_ajustes)
         self.buscando.cambio.connect(self._al_cambiar_el_analisis)
         self.duplicados = Duplicados(carpeta_ajustes)
+        self.duplicados.lista_cambiada.connect(self._al_cambiar_la_lista)
         paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion,
                    "analizar": self.buscando, "archivos": self.duplicados}
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
@@ -215,6 +216,11 @@ class Ventana(QMainWindow):
             self.fijar_recuentos(archivos, 0)
             if archivos and pagina.ir_a_resultados.isChecked():
                 self.pestanas["archivos"].setChecked(True)
+
+    def _al_cambiar_la_lista(self):
+        """Se quitaron filas de la lista (REQ-009): cambia el recuento de la pestana."""
+        resultado = self.duplicados.modelo.resultado
+        self.fijar_recuentos(resultado.en_grupos if resultado else 0, 0)
 
     def closeEvent(self, evento):
         self.buscando.detener()         # un analisis en marcha se cancela antes de cerrar

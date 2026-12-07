@@ -1,5 +1,8 @@
 """Analisis de contenido exacto en Modo Regular (REQ-006) y marcas del resultado (REQ-007).
 
+Cada archivo lleva el numero de su grupo, que no cambia aunque se quiten otros de la lista, y
+si esta protegido: por su ruta de busqueda o por una orden del menu de fila (REQ-009).
+
 Recorre las rutas incluidas, agrupa por tamano y confirma por contenido: hash del tramo
 inicial y hash completo con el metodo elegido, o comparacion Byte-to-Byte. Un archivo o
 carpeta que no se puede leer se anota en omitidos y se sigue.
@@ -67,6 +70,7 @@ class Archivo:
     protegido: bool
     marcado: bool = False
     hash: str = ""              # el completo; vacio con Byte-to-Byte
+    grupo: int = 0              # numero del grupo desde 1; lo pone Resultado.numerar
 
 
 @dataclass
@@ -79,6 +83,15 @@ class Resultado:
     omitidos: list = field(default_factory=list)
     segundos: float = 0.0
     terminado: float = 0.0      # fecha y hora en que acabo (time.time)
+
+    def __post_init__(self):
+        self.numerar()
+
+    def numerar(self):
+        """Da a cada archivo el numero de su grupo; se hace una vez, al tener los grupos."""
+        for n, grupo in enumerate(self.grupos, 1):
+            for a in grupo:
+                a.grupo = n
 
     @property
     def en_grupos(self):
@@ -112,6 +125,14 @@ class Resultado:
         """Marca o desmarca; un archivo protegido no se marca nunca."""
         archivo.marcado = bool(valor) and not archivo.protegido
 
+    def proteger(self, carpeta, rutas, ordenes):
+        """Recalcula la proteccion de los archivos de la carpeta y de sus subcarpetas."""
+        for grupo in self.grupos:
+            for a in grupo:
+                if reglas.dentro(a.ruta, carpeta):
+                    a.protegido = reglas.protegido(rutas, a.ruta, ordenes)
+                    a.marcado = a.marcado and not a.protegido
+
     def tipos(self):
         """(extension, bytes) de mayor a menor tamano."""
         return sorted(self.por_extension.items(), key=lambda t: (-t[1], t[0]))
@@ -132,8 +153,10 @@ class _Fases:
         self._progreso(self._n, self._nombre, hecho, total)
 
 
-def analizar(rutas, metodo, progreso=None, control=None, listado=None):
+def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=()):
     """Grupos de archivos con el mismo contenido; None si se cancelo.
+
+    `ordenes` son las carpetas protegidas y desprotegidas desde el menu (core.rutas).
 
     `progreso(indice, fase, hecho, total)` publica el avance (hecho y total son None en una
     fase sin contador). `listado(resultado)` recibe el recuento, todavia sin grupos, al
@@ -145,7 +168,7 @@ def analizar(rutas, metodo, progreso=None, control=None, listado=None):
     r = Resultado()
     try:
         fases.nueva(CONSTRUYENDO)
-        archivos = _listar(rutas, control, r)
+        archivos = _listar(rutas, control, r, ordenes)
         if listado:
             listado(r)
         porciones = defaultdict(list)
@@ -168,12 +191,13 @@ def analizar(rutas, metodo, progreso=None, control=None, listado=None):
     # los grupos de una carpeta van antes que los de sus subcarpetas (REQ-007 D-06)
     r.grupos = sorted((sorted(c, key=lambda a: ntpath.normcase(a.ruta)) for c in conjuntos),
                       key=lambda g: ntpath.split(ntpath.normcase(g[0].ruta)))
+    r.numerar()
     r.segundos = time.monotonic() - inicio - control.pausado
     r.terminado = time.time()
     return r
 
 
-def _listar(rutas, control, r):
+def _listar(rutas, control, r, ordenes=()):
     """Archivos de las rutas incluidas; llena los recuentos y los omitidos de `r`."""
     archivos, vistas = [], set()
     for ruta in rutas:
@@ -193,7 +217,7 @@ def _listar(rutas, control, r):
                 r.omitidos.append(carpeta)
                 continue
             vistas.add(clave)
-            protegida = reglas.protegido(rutas, ntpath.join(carpeta, "x"))
+            protegida = reglas.protegido(rutas, ntpath.join(carpeta, "x"), ordenes)
             for e in entradas:
                 try:
                     info = e.stat(follow_symlinks=False)

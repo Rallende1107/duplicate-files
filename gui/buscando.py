@@ -207,15 +207,16 @@ class _Trabajo(QThread):
     listado = Signal(object)
     terminado = Signal(object)
 
-    def __init__(self, lista, metodo, control):
+    def __init__(self, lista, metodo, control, ordenes=()):
         super().__init__()
         self._lista, self._metodo, self._control = lista, metodo, control
+        self._ordenes = ordenes
 
     def run(self):
         resultado = None
         try:
             resultado = analisis.analizar(self._lista, self._metodo, self.avance.emit,
-                                          self._control, self.listado.emit)
+                                          self._control, self.listado.emit, self._ordenes)
         finally:        # pase lo que pase, la pagina sale del estado "buscando"
             self.terminado.emit(resultado)
 
@@ -506,8 +507,10 @@ class Buscando(QWidget):
         if self.impedir.isChecked():
             _impedir_suspension(True)
         self._control = analisis.Control()
+        ordenes = rutas.ordenes_de_ajustes(
+            ajustes.leer(self._carpeta).get("carpetas_protegidas"))
         self._hilo = _Trabajo([dataclasses.replace(r) for r in self._ubicacion.rutas],
-                              self._criterios.metodo.currentText(), self._control)
+                              self._criterios.metodo.currentText(), self._control, ordenes)
         self._hilo.avance.connect(self._al_avanzar)
         self._hilo.listado.connect(self._al_listar)
         self._hilo.terminado.connect(self._al_terminar)

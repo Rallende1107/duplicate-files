@@ -3,6 +3,9 @@
 A un archivo lo gobierna la ruta de busqueda mas especifica que lo contiene; de ella sale
 si entra en el analisis y si esta protegido. Las rutas son de Windows: se comparan sin
 distinguir mayusculas y por componentes (C:\\a\\bc no esta dentro de C:\\a\\b).
+
+Ademas, desde el menu de fila se protege o desprotege una carpeta con sus subcarpetas
+(REQ-009): son ordenes (carpeta, protegida) y manda la ultima que alcanza al archivo.
 """
 
 import ntpath
@@ -59,9 +62,40 @@ def entra(rutas, archivo):
     return r.subcarpetas or len(_partes(archivo)) - 1 == len(_partes(r.ruta))
 
 
-def protegido(rutas, archivo):
+def dentro(archivo, carpeta, arbol=True):
+    """Si el archivo esta en la carpeta; con `arbol`, tambien si esta en una subcarpeta."""
+    propia, partes = _partes(archivo)[:-1], _partes(carpeta)
+    return propia[:len(partes)] == partes if arbol else propia == partes
+
+
+def protegido(rutas, archivo, ordenes=()):
+    """Lo es si lo es su ruta de busqueda o si la ultima orden que lo alcanza es proteger."""
     r = gobierna(rutas, archivo)
-    return r is not None and r.protegida
+    if r is not None and r.protegida:
+        return True
+    for carpeta, protegida in reversed(ordenes):
+        if dentro(archivo, carpeta):
+            return protegida
+    return False
+
+
+def ordenar(ordenes, carpeta, protegida):
+    """Las ordenes con una nueva al final; las que habia sobre esa carpeta o sus subcarpetas
+    se descartan, porque la nueva las tapa."""
+    partes = _partes(carpeta)
+    return ([(c, p) for c, p in ordenes if _partes(c)[:len(partes)] != partes]
+            + [(ntpath.normpath(str(carpeta)), bool(protegida))])
+
+
+def ordenes_de_ajustes(lista):
+    """Ordenes guardadas en ajustes.json; lo que no se entiende se ignora."""
+    return [(d["ruta"], d["protegida"]) for d in (lista if isinstance(lista, list) else ())
+            if isinstance(d, dict) and isinstance(d.get("ruta"), str) and d["ruta"]
+            and isinstance(d.get("protegida"), bool)]
+
+
+def ordenes_a_ajustes(ordenes):
+    return [{"ruta": c, "protegida": p} for c, p in ordenes]
 
 
 def de_ajustes(lista):

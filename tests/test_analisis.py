@@ -242,3 +242,41 @@ def test_cada_archivo_de_un_grupo_lleva_su_hash(muestra):
 
 def test_byte_a_byte_deja_el_hash_vacio(muestra):
     assert {a.hash for g in _analizar(muestra, "Byte-to-Byte").grupos for a in g} == {""}
+
+
+# ---- REQ-009: numero de grupo, carpetas protegidas y "Actualizar lista" ----
+
+def test_cada_archivo_lleva_el_numero_de_su_grupo(muestra):
+    r = _analizar(muestra)
+    assert [[a.grupo for a in g] for g in r.grupos] == [[n, n] for n in range(1, 15)]
+
+
+def test_analisis_respeta_las_carpetas_protegidas(muestra):
+    from core import rutas
+    base = muestra / "game" / "gui"
+    ordenes = rutas.ordenar([], str(base), True)
+    ordenes = rutas.ordenar(ordenes, str(base / "phone"), False)
+    r = _analizar(muestra, ordenes=ordenes)
+    protegidos = sorted(a.ruta for g in r.grupos for a in g if a.protegido)
+    assert len(protegidos) == 13                # los 12 de gui\ y el de gui\overlay\
+    assert all(p.startswith(str(base) + "\\") and "\\phone\\" not in p for p in protegidos)
+
+
+def test_actualizar_lista_quita_los_que_ya_no_existen(muestra):
+    from core import seleccion
+    r = _analizar(muestra)
+    (muestra / "game" / "gui" / "boton03.png").unlink()
+    faltan = seleccion.ausentes(r)
+    assert [a.ruta for a in faltan] == [str(muestra / "game" / "gui" / "boton03.png")]
+    seleccion.quitar(r, faltan)
+    assert r.en_grupos == 26                    # se fue tambien su pareja, ya sin duplicado
+    assert (muestra / "game" / "gui - copia" / "boton03.png").is_file()
+
+
+def test_actualizar_lista_quita_los_de_una_carpeta_borrada(muestra):
+    from core import seleccion
+    r = _analizar(muestra)
+    shutil.rmtree(muestra / "game" / "gui" / "phone")
+    seleccion.quitar(r, seleccion.ausentes(r))
+    assert r.en_grupos == 26
+    assert not any("\\phone\\" in a.ruta for g in r.grupos for a in g)

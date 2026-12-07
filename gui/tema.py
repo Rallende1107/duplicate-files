@@ -306,6 +306,8 @@ QMenu {{ background: {BACKGROUND_SURFACE}; border: 1px solid {BORDER_CONTROL}; p
 QMenu::item {{ min-height: {MENU_ITEM_HEIGHT}px; padding: 0 24px 0 26px; }}
 QMenu::item:selected {{ background: {STATE_MENU_HOVER}; color: {TEXT_PRIMARY}; }}
 QMenu::item:disabled {{ color: {TEXT_DISABLED_MENU}; }}
+QMenu#menuDeFila::item {{ padding: 0 24px 0 8px; }}
+QMenu#menuDeFila::icon {{ padding-left: 8px; }}
 QMenu::separator {{ height: 1px; background: {BORDER_CONTROL}; margin: 2px 0; }}
 
 QScrollBar {{ background: {BACKGROUND_SCROLLBAR_TRACK}; border: none; margin: 0; }}
