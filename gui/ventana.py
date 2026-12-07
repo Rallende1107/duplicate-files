@@ -1,6 +1,6 @@
 """Ventana principal: banda de pestanas y paginas apiladas (REQ-003).
 
-Las paginas estan vacias: cada una llega con su REQ.
+Cada pagina llega con su REQ; las que faltan estan vacias.
 """
 
 from pathlib import Path
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
 
 from gui import tema
 from gui.componentes import imagen
+from gui.criterios import Criterios
 from main import __app_name__
 
 ICONO = Path(__file__).resolve().parent.parent / "assets" / "app.ico"
@@ -109,7 +110,7 @@ class Pestana(QPushButton):
 
 
 class Ventana(QMainWindow):
-    def __init__(self):
+    def __init__(self, carpeta_ajustes=None):
         super().__init__()
         self.setWindowTitle(__app_name__)
         self.setWindowIcon(QIcon(str(ICONO)))
@@ -131,12 +132,13 @@ class Ventana(QMainWindow):
         self._pila.setAutoFillBackground(True)
         self._grupo = QButtonGroup(self)
         self.pestanas = {}
+        self.criterios = Criterios(carpeta_ajustes)
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
             p = Pestana(titulo, subtitulo, nombre_icono, color)
             self.pestanas[clave] = p
             self._grupo.addButton(p, i)
             banda.addWidget(p, 0, Qt.AlignmentFlag.AlignBottom)
-            self._pila.addWidget(QWidget())
+            self._pila.addWidget(self.criterios if clave == "criterios" else QWidget())
         banda.addStretch()
         self._grupo.idToggled.connect(
             lambda i, activa: activa and self._pila.setCurrentIndex(i))
