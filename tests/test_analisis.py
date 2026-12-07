@@ -223,3 +223,22 @@ def test_listado_llega_antes_de_comparar(muestra):
     recibido = []
     _analizar(muestra, listado=lambda r: recibido.append((r.archivos, r.carpetas, len(r.grupos))))
     assert recibido == [(28, 10, 0)]
+
+
+def test_grupos_de_una_carpeta_van_antes_que_los_de_sus_subcarpetas(muestra):
+    """REQ-007 D-06: como en DCP, overlay y phone/overlay van al final."""
+    primeros = [g[0].ruta for g in _analizar(muestra).grupos]
+    base = str(muestra / "game" / "gui - copia")
+    assert primeros[:12] == [base + "\\boton%02d.png" % i for i in range(12)]
+    assert primeros[12:] == [base + "\\overlay\\menu.png", base + "\\phone\\overlay\\menu.png"]
+
+
+def test_cada_archivo_de_un_grupo_lleva_su_hash(muestra):
+    r = _analizar(muestra, "MD5")
+    for grupo in r.grupos:
+        assert grupo[0].hash == grupo[1].hash == hashes.hash_de_archivo(grupo[0].ruta, "MD5")
+    assert r.terminado > 0
+
+
+def test_byte_a_byte_deja_el_hash_vacio(muestra):
+    assert {a.hash for g in _analizar(muestra, "Byte-to-Byte").grupos for a in g} == {""}

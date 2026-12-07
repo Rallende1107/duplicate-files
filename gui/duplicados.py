@@ -1,0 +1,412 @@
+"""Pagina Archivos duplicados (REQ-007): lista de grupos, marcas a mano y barra de estado.
+
+Las marcas viven en el resultado (core.analisis); aqui solo se pinta y se pide marcar.
+Asistente de Seleccion, Filtros, los otros modos de lista y los paneles laterales van
+deshabilitados hasta su REQ (plan DC-10).
+"""
+
+import ctypes
+import functools
+import ntpath
+import time
+
+from PySide6.QtCore import QAbstractTableModel, QFileInfo, QModelIndex, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QPen
+from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderView, QLabel,
+                               QMenu, QPushButton, QStyledItemDelegate, QTableView,
+                               QVBoxLayout, QWidget)
+
+from core import ajustes, formato, rutas
+from gui import tema
+from gui.componentes import icono, imagen
+
+COLUMNAS = ("", "Nombre de archivo", "Ruta", "Unidad", "G", "Tamaño", "Creado", "Modificado",
+            "Tipo de Archivo", "Hash")
+CASILLA, NOMBRE, RUTA, UNIDAD, GRUPO, TAMANO, CREADO, MODIFICADO, TIPO, HASH = range(10)
+SIN_MARCAS = "No hay archivos marcados para eliminar."
+DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre")
+
+
+def mensaje_de_marcas(resultado):
+    if resultado is None or not resultado.marcados:
+        return SIN_MARCAS
+    return "%d Archivo(s) Marcado(s) (%s)" % (resultado.marcados,
+                                              formato.tamano(resultado.bytes_marcados))
+
+
+def fecha_larga(instante):
+    """"domingo, 6 de diciembre de 2026" (D-04)."""
+    t = time.localtime(instante)
+    return "%s, %d de %s de %d" % (DIAS[t.tm_wday], t.tm_mday, MESES[t.tm_mon - 1], t.tm_year)
+
+
+def fecha_y_hora(instante):
+    return time.strftime("%d-%m-%Y %H:%M:%S", time.localtime(instante))
+
+
+class _InfoDeArchivo(ctypes.Structure):
+    _fields_ = [("icono", ctypes.c_void_p), ("indice", ctypes.c_int),
+                ("atributos", ctypes.c_uint32), ("nombre", ctypes.c_wchar * 260),
+                ("tipo", ctypes.c_wchar * 80)]
+
+
+@functools.lru_cache(maxsize=None)
+def tipo_de_archivo(extension):
+    """El nombre que Windows da al tipo (".png" -> "Archivo PNG"); una consulta por extension."""
+    if hasattr(ctypes, "windll"):
+        info = _InfoDeArchivo()
+        normal, nombre_del_tipo, sin_abrir = 0x80, 0x400, 0x10
+        if ctypes.windll.shell32.SHGetFileInfoW("x" + extension, normal, ctypes.byref(info),
+                                                ctypes.sizeof(info),
+                                                nombre_del_tipo | sin_abrir):
+            return info.tipo
+    return ("Archivo " + extension[1:].upper()).strip()
+
+
+class Modelo(QAbstractTableModel):
+    """Una fila por archivo, grupo tras grupo, sobre un Resultado."""
+
+    marcas = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.resultado = None
+        self._filas = []                # (archivo, numero de grupo desde 1)
+        self.sombreado_filas = False
+        self.sombreado_grupos = True
+        self._iconos = {}               # extension -> icono de Windows
+        self._proveedor = QFileIconProvider()
+        self._dibujos = {}
+
+    def fijar(self, resultado):
+        self.beginResetModel()
+        self.resultado = resultado
+        self._filas = [(a, n) for n, grupo in enumerate(resultado.grupos if resultado else (), 1)
+                       for a in grupo]
+        self.endResetModel()
+        self.marcas.emit()
+
+    def fijar_sombreados(self, filas, grupos):
+        self.sombreado_filas, self.sombreado_grupos = filas, grupos
+        if self._filas:
+            self.dataChanged.emit(self.index(0, 0),
+                                  self.index(len(self._filas) - 1, len(COLUMNAS) - 1))
+
+    def archivo(self, fila):
+        return self._filas[fila][0]
+
+    def empieza_grupo(self, fila):
+        return fila > 0 and self._filas[fila][1] != self._filas[fila - 1][1]
+
+    def conmutar(self, fila):
+        """Marca o desmarca el archivo de la fila; el resultado decide si se puede."""
+        a = self.archivo(fila)
+        self.resultado.marcar(a, not a.marcado)
+        self.dataChanged.emit(self.index(fila, 0), self.index(fila, len(COLUMNAS) - 1))
+        self.marcas.emit()
+
+    def fondo(self, fila):
+        if self.sombreado_grupos and self._filas[fila][1] % 2 == 0:
+            return tema.STATE_GROUP_ALT
+        if self.sombreado_filas and fila % 2:
+            return tema.BACKGROUND_PANEL_MUTED
+        return tema.BACKGROUND_CONTENT
+
+    def texto(self, fila, columna):
+        a, grupo = self._filas[fila]
+        if columna == NOMBRE:
+            return ntpath.basename(a.ruta)
+        if columna == RUTA:
+            return ntpath.dirname(a.ruta).rstrip("\\") + "\\"
+        if columna == UNIDAD:
+            return rutas.unidad(a.ruta)
+        if columna == GRUPO:
+            return str(grupo)
+        if columna == TAMANO:
+            return formato.tamano(a.tamano)
+        if columna == CREADO:
+            return fecha_y_hora(a.creado)
+        if columna == MODIFICADO:
+            return fecha_y_hora(a.modificado)
+        if columna == TIPO:
+            return tipo_de_archivo(ntpath.splitext(a.ruta)[1].lower())
+        if columna == HASH:
+            return a.hash
+        return ""
+
+    def casilla(self, fila):
+        """"candado", "aspa" o "casilla": lo que se pinta en la primera columna."""
+        a = self.archivo(fila)
+        return "candado" if a.protegido else "aspa" if a.marcado else "casilla"
+
+    def _dibujo(self, clave):
+        if clave not in self._dibujos:
+            nombre, color = {"candado": ("lock", tema.BRAND_DANGER),
+                             "aspa": ("x", tema.TEXT_PRIMARY),
+                             "casilla": ("square", tema.BORDER_CHECKBOX),
+                             "carpeta": ("folder", tema.ICON_FOLDER),
+                             "unidad": ("monitor", tema.ICON_BLUE)}[clave]
+            self._dibujos[clave] = imagen(nombre, color, tema.LIST_ICON,
+                                          3 if clave == "aspa" else 2)
+        return self._dibujos[clave]
+
+    def _icono_del_tipo(self, ruta):
+        extension = ntpath.splitext(ruta)[1].lower()
+        if extension not in self._iconos:
+            self._iconos[extension] = self._proveedor.icon(QFileInfo(ruta))
+        return self._iconos[extension]
+
+    # ---- lo que pide la vista ----
+
+    def rowCount(self, padre=QModelIndex()):
+        return 0 if padre.isValid() else len(self._filas)
+
+    def columnCount(self, padre=QModelIndex()):
+        return 0 if padre.isValid() else len(COLUMNAS)
+
+    def headerData(self, seccion, orientacion, rol=Qt.ItemDataRole.DisplayRole):
+        if orientacion == Qt.Orientation.Horizontal:
+            if rol == Qt.ItemDataRole.DisplayRole:
+                return COLUMNAS[seccion]
+            if rol == Qt.ItemDataRole.TextAlignmentRole:
+                return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        return None
+
+    def data(self, indice, rol=Qt.ItemDataRole.DisplayRole):
+        fila, columna = indice.row(), indice.column()
+        if rol == Qt.ItemDataRole.DisplayRole:
+            return self.texto(fila, columna)
+        if rol == Qt.ItemDataRole.BackgroundRole:
+            return QColor(self.fondo(fila))
+        if rol == Qt.ItemDataRole.DecorationRole:
+            if columna == CASILLA:
+                return self._dibujo(self.casilla(fila))
+            if columna == NOMBRE:
+                return self._icono_del_tipo(self.archivo(fila).ruta)
+            if columna == RUTA:
+                return self._dibujo("carpeta")
+            if columna == UNIDAD:
+                return self._dibujo("unidad")
+        if rol == Qt.ItemDataRole.FontRole and columna in (NOMBRE, RUTA):
+            if self.archivo(fila).marcado:      # cursiva tachada
+                fuente = QFont()
+                fuente.setItalic(True)
+                fuente.setStrikeOut(True)
+                return fuente
+        if rol == Qt.ItemDataRole.TextAlignmentRole and columna == GRUPO:
+            return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        return None
+
+
+class _Delegado(QStyledItemDelegate):
+    """Lo normal, mas la linea negra de 1 px sobre la primera fila de cada grupo."""
+
+    def paint(self, pintor, opcion, indice):
+        super().paint(pintor, opcion, indice)
+        if indice.model().empieza_grupo(indice.row()):
+            pintor.save()
+            pintor.setPen(QPen(QColor(tema.TEXT_PRIMARY), 1))
+            pintor.drawLine(opcion.rect.topLeft(), opcion.rect.topRight())
+            pintor.restore()
+
+
+class BarraEstado(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(tema.STATUS_BAR_HEIGHT)
+        dibujo = QLabel()
+        dibujo.setPixmap(imagen("fingerprint", tema.TEXT_ON_BRAND, 20))
+        self.modo = QLabel("Modo Regular (Hash)")
+        self.recuento, self.tamano, self.fecha = QLabel(), QLabel(), QLabel()
+        self.recuento.setObjectName("cifra")
+        self.tamano.setObjectName("cifra")
+        self.seleccion = QLabel()
+        caja = QFrame()
+        caja.setObjectName("seleccion")
+        caja.setFixedHeight(tema.STATUS_BAR_HEIGHT - 8)
+        interior = QHBoxLayout(caja)
+        interior.setContentsMargins(8, 0, 8, 0)
+        interior.setSpacing(8)
+        casilla = QLabel()
+        casilla.setPixmap(imagen("square", tema.BORDER_CONTROL, 14))
+        interior.addWidget(casilla)
+        interior.addWidget(self.seleccion)
+        fila = QHBoxLayout(self)
+        fila.setContentsMargins(8, 0, 16, 0)
+        fila.setSpacing(8)
+        for w in (dibujo, self.modo, self.recuento, self.tamano):
+            fila.addWidget(w)
+            fila.addSpacing(8 if w is not dibujo else 0)
+        fila.addWidget(self.fecha)
+        fila.addStretch()
+        fila.addWidget(caja)
+
+    def fijar(self, resultado):
+        hay = resultado is not None
+        self.recuento.setText("%d archivos" % (resultado.en_grupos if hay else 0))
+        self.tamano.setText(formato.tamano(resultado.bytes_en_grupos if hay else 0))
+        self.fecha.setText(fecha_larga(resultado.terminado) if hay else "")
+
+    def fijar_seleccion(self, n):
+        self.seleccion.setText("%d Seleccionado" % n)
+
+
+class Duplicados(QWidget):
+    def __init__(self, carpeta_ajustes=None):
+        super().__init__()
+        self._carpeta = carpeta_ajustes
+        self.modelo = Modelo()
+        self.lista = self._lista()
+        self.barra = BarraEstado()
+        self.modelo.marcas.connect(self._al_cambiar_las_marcas)
+        self.lista.clicked.connect(self._al_pulsar)
+        self.lista.selectionModel().selectionChanged.connect(self._al_seleccionar)
+        self.modelo.modelReset.connect(self._al_seleccionar)
+
+        centro = QHBoxLayout()
+        centro.setContentsMargins(4, 0, 4, 0)
+        centro.setSpacing(8)
+        centro.addLayout(self._columna_de_iconos())
+        centro.addWidget(self.lista, 1)
+        pagina = QVBoxLayout(self)
+        pagina.setContentsMargins(0, 6, 0, 0)
+        pagina.setSpacing(6)
+        pagina.addLayout(self._barra_superior())
+        pagina.addLayout(centro, 1)
+        pagina.addWidget(self.barra)
+
+        datos = ajustes.leer(self._carpeta)
+        self.sombreado_filas.setChecked(datos.get("sombreado_filas") is True)
+        self.sombreado_grupos.setChecked(datos.get("sombreado_grupos") is not False)
+        self._aplicar_sombreados()
+        self.sombreado_filas.toggled.connect(self._al_cambiar_los_sombreados)
+        self.sombreado_grupos.toggled.connect(self._al_cambiar_los_sombreados)
+        self.fijar(None)
+
+    def fijar(self, resultado):
+        """El resultado del ultimo analisis (None si no hay): reemplaza la lista."""
+        self.modelo.fijar(resultado)
+        self.barra.fijar(resultado)
+
+    # ---- armado ----
+
+    def _barra_superior(self):
+        rotulo = QLabel("Archivos duplicados")
+        rotulo.setObjectName("rotuloPagina")
+        self.asistente = QPushButton("Asistente de Selección")
+        self.asistente.setIcon(icono("user-search", tema.TEXT_SECONDARY, 20))
+        self.asistente.setEnabled(False)
+        self.modos = []
+        for i, nombre in enumerate(("rows-3", "list", "layout-grid")):
+            modo = QPushButton()
+            modo.setObjectName("modo")
+            modo.setIcon(icono(nombre, tema.ICON_BLUE if i == 2 else tema.TEXT_SECONDARY, 20))
+            modo.setCheckable(True)
+            modo.setChecked(i == 0)         # el unico modo que hay: no se puede soltar
+            modo.setEnabled(i == 0)
+            modo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            modo.clicked.connect(lambda _=False, m=modo: m.setChecked(True))
+            self.modos.append(modo)
+        self.vista = QPushButton("Vista")
+        self.vista.setObjectName("desplegable")
+        self.vista.setIcon(icono("eye", tema.TEXT_SECONDARY, 20))
+        self.vista.setMenu(self._menu_vista())
+        self.filtros = QPushButton("₀ Filtros")
+        self.filtros.setObjectName("desplegable")
+        self.filtros.setIcon(icono("funnel", tema.TEXT_SECONDARY, 20))
+        self.filtros.setEnabled(False)
+        info = QLabel()
+        info.setPixmap(imagen("info", tema.ICON_BLUE, 18))
+        self.mensaje = QLabel(SIN_MARCAS)
+        self.mensaje.setObjectName("mensaje")
+
+        fila = QHBoxLayout()
+        fila.setContentsMargins(16, 0, 8, 0)
+        fila.setSpacing(6)
+        fila.addWidget(rotulo)
+        fila.addSpacing(14)
+        for boton in (self.asistente, *self.modos, self.vista, self.filtros):
+            boton.setIconSize(QSize(20, 20))
+            boton.setFixedHeight(tema.LIST_MODE_BUTTON)
+            fila.addWidget(boton)
+        fila.addSpacing(8)
+        fila.addWidget(info)
+        fila.addWidget(self.mensaje)
+        fila.addStretch()
+        return fila
+
+    def _menu_vista(self):
+        menu = QMenu(self)
+        self.detalles = QAction("Vista de detalles", menu, checkable=True, checked=True)
+        self.detalles.toggled.connect(lambda _: self.detalles.setChecked(True))
+        self.miniaturas = QAction("Vista de miniaturas", menu, checkable=True, enabled=False)
+        self.sombreado_filas = QAction("Sombreado alterno de filas", menu, checkable=True)
+        self.sombreado_grupos = QAction("Sombreado alterno de grupos", menu, checkable=True)
+        menu.addActions([self.detalles, self.miniaturas])
+        menu.addSeparator()
+        menu.addActions([self.sombreado_filas, self.sombreado_grupos])
+        return menu
+
+    def _columna_de_iconos(self):
+        columna = QVBoxLayout()
+        columna.setSpacing(4)
+        self.laterales = []
+        for nombre in ("user-search", "image", "circle-play", "search", None):
+            boton = QPushButton("" if nombre else "?")
+            boton.setObjectName("lateral")
+            if nombre:
+                boton.setIcon(icono(nombre, tema.TEXT_SECONDARY, 28))
+                boton.setIconSize(QSize(28, 28))
+            boton.setEnabled(False)
+            self.laterales.append(boton)
+            columna.addWidget(boton)
+        columna.addStretch()
+        return columna
+
+    def _lista(self):
+        lista = QTableView()
+        lista.setModel(self.modelo)
+        lista.setItemDelegate(_Delegado(lista))
+        lista.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        lista.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
+        lista.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        lista.setShowGrid(False)
+        lista.setWordWrap(False)
+        lista.setIconSize(QSize(tema.LIST_ICON, tema.LIST_ICON))
+        lista.setHorizontalScrollMode(QTableView.ScrollMode.ScrollPerPixel)
+        filas = lista.verticalHeader()
+        filas.hide()
+        filas.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        filas.setDefaultSectionSize(tema.GRID_ROW_HEIGHT)
+        cabecera = lista.horizontalHeader()
+        cabecera.setHighlightSections(False)
+        cabecera.setMinimumSectionSize(tema.RESULT_COLUMN_WIDTHS[CASILLA])
+        for columna, ancho in enumerate(tema.RESULT_COLUMN_WIDTHS):
+            cabecera.resizeSection(columna, ancho)
+        cabecera.setSectionResizeMode(CASILLA, QHeaderView.ResizeMode.Fixed)
+        return lista
+
+    # ---- lo que pasa ----
+
+    def _al_pulsar(self, indice):
+        if indice.column() == CASILLA:
+            self.modelo.conmutar(indice.row())
+
+    def _al_cambiar_las_marcas(self):
+        self.mensaje.setText(mensaje_de_marcas(self.modelo.resultado))
+
+    def _al_seleccionar(self, *_):
+        self.barra.fijar_seleccion(len(self.lista.selectionModel().selectedRows()))
+
+    def _aplicar_sombreados(self):
+        self.modelo.fijar_sombreados(self.sombreado_filas.isChecked(),
+                                     self.sombreado_grupos.isChecked())
+
+    def _al_cambiar_los_sombreados(self):
+        self._aplicar_sombreados()
+        datos = ajustes.leer(self._carpeta)
+        datos["sombreado_filas"] = self.sombreado_filas.isChecked()
+        datos["sombreado_grupos"] = self.sombreado_grupos.isChecked()
+        ajustes.guardar(datos, self._carpeta)
