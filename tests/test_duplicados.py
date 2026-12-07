@@ -43,6 +43,16 @@ def pagina(tmp_path):
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def test_fila_marcada_tacha_todas_las_columnas(pagina):
+    modelo = pagina.modelo
+    modelo.conmutar(0)
+    rol = duplicados.Qt.ItemDataRole.FontRole
+    for columna in range(1, modelo.columnCount()):
+        fuente = modelo.data(modelo.index(0, columna), rol)
+        assert fuente.strikeOut() and fuente.italic()
+        assert modelo.data(modelo.index(1, columna), rol) is None
+
+
 def _fila(modelo, fila):
     return [modelo.texto(fila, columna) for columna in range(modelo.columnCount())]
 
@@ -138,7 +148,7 @@ def test_los_sombreados_se_guardan_y_se_recuperan(pagina, tmp_path):
 
 
 def test_controles_de_reqs_posteriores_van_deshabilitados(pagina):
-    assert not pagina.asistente.isEnabled() and not pagina.filtros.isEnabled()
+    assert pagina.asistente.isEnabled() and not pagina.filtros.isEnabled()     # REQ-008
     assert [m.isEnabled() for m in pagina.modos] == [True, False, False]
     assert pagina.modos[0].isChecked()
-    assert not any(boton.isEnabled() for boton in pagina.laterales)
+    assert [boton.isEnabled() for boton in pagina.laterales] == [True] + [False] * 4

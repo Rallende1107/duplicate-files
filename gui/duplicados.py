@@ -1,8 +1,8 @@
 """Pagina Archivos duplicados (REQ-007): lista de grupos, marcas a mano y barra de estado.
 
-Las marcas viven en el resultado (core.analisis); aqui solo se pinta y se pide marcar.
-Asistente de Seleccion, Filtros, los otros modos de lista y los paneles laterales van
-deshabilitados hasta su REQ (plan DC-10).
+Las marcas viven en el resultado (core.analisis); aqui solo se pinta y se pide marcar. El
+panel del Asistente de Seleccion (REQ-008) esta en gui.asistente. Filtros, los otros modos
+de lista y los demas paneles laterales van deshabilitados hasta su REQ (plan DC-10).
 """
 
 import ctypes
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QFileIconProvider, QFrame, QHBoxLayout, QHeaderVi
 
 from core import ajustes, formato, rutas
 from gui import tema
+from gui.asistente import Asistente
 from gui.componentes import icono, imagen
 
 COLUMNAS = ("", "Nombre de archivo", "Ruta", "Unidad", "G", "Tamaño", "Creado", "Modificado",
@@ -90,9 +91,17 @@ class Modelo(QAbstractTableModel):
 
     def fijar_sombreados(self, filas, grupos):
         self.sombreado_filas, self.sombreado_grupos = filas, grupos
+        self._repintar()
+
+    def _repintar(self):
         if self._filas:
             self.dataChanged.emit(self.index(0, 0),
                                   self.index(len(self._filas) - 1, len(COLUMNAS) - 1))
+
+    def marcas_cambiadas(self):
+        """Las marcas cambiaron fuera del modelo (el Asistente)."""
+        self._repintar()
+        self.marcas.emit()
 
     def archivo(self, fila):
         return self._filas[fila][0]
@@ -189,8 +198,8 @@ class Modelo(QAbstractTableModel):
                 return self._dibujo("carpeta")
             if columna == UNIDAD:
                 return self._dibujo("unidad")
-        if rol == Qt.ItemDataRole.FontRole and columna in (NOMBRE, RUTA):
-            if self.archivo(fila).marcado:      # cursiva tachada
+        if rol == Qt.ItemDataRole.FontRole:
+            if self.archivo(fila).marcado:      # cursiva tachada, en toda la fila (15d)
                 fuente = QFont()
                 fuente.setItalic(True)
                 fuente.setStrikeOut(True)
@@ -260,6 +269,9 @@ class Duplicados(QWidget):
         self.modelo = Modelo()
         self.lista = self._lista()
         self.barra = BarraEstado()
+        self.panel = Asistente()
+        self.panel.cambio.connect(self.modelo.marcas_cambiadas)
+        self.panel.cerrado.connect(lambda: self._abrir_asistente(False))
         self.modelo.marcas.connect(self._al_cambiar_las_marcas)
         self.lista.clicked.connect(self._al_pulsar)
         self.lista.selectionModel().selectionChanged.connect(self._al_seleccionar)
@@ -269,6 +281,7 @@ class Duplicados(QWidget):
         centro.setContentsMargins(4, 0, 4, 0)
         centro.setSpacing(8)
         centro.addLayout(self._columna_de_iconos())
+        centro.addWidget(self.panel)
         centro.addWidget(self.lista, 1)
         pagina = QVBoxLayout(self)
         pagina.setContentsMargins(0, 6, 0, 0)
@@ -283,12 +296,16 @@ class Duplicados(QWidget):
         self._aplicar_sombreados()
         self.sombreado_filas.toggled.connect(self._al_cambiar_los_sombreados)
         self.sombreado_grupos.toggled.connect(self._al_cambiar_los_sombreados)
+        self._abrir_asistente(datos.get("asistente_abierto") is not False, recordar=False)
+        for boton in (self.asistente, self.laterales[0]):
+            boton.clicked.connect(self._abrir_asistente)
         self.fijar(None)
 
     def fijar(self, resultado):
         """El resultado del ultimo analisis (None si no hay): reemplaza la lista."""
         self.modelo.fijar(resultado)
         self.barra.fijar(resultado)
+        self.panel.fijar(resultado)
 
     # ---- armado ----
 
@@ -296,8 +313,9 @@ class Duplicados(QWidget):
         rotulo = QLabel("Archivos duplicados")
         rotulo.setObjectName("rotuloPagina")
         self.asistente = QPushButton("Asistente de Selección")
+        self.asistente.setObjectName("asistente")
         self.asistente.setIcon(icono("user-search", tema.TEXT_SECONDARY, 20))
-        self.asistente.setEnabled(False)
+        self.asistente.setCheckable(True)
         self.modos = []
         for i, nombre in enumerate(("rows-3", "list", "layout-grid")):
             modo = QPushButton()
@@ -359,7 +377,8 @@ class Duplicados(QWidget):
             if nombre:
                 boton.setIcon(icono(nombre, tema.TEXT_SECONDARY, 28))
                 boton.setIconSize(QSize(28, 28))
-            boton.setEnabled(False)
+            boton.setEnabled(nombre == "user-search")
+            boton.setCheckable(True)
             self.laterales.append(boton)
             columna.addWidget(boton)
         columna.addStretch()
@@ -393,6 +412,16 @@ class Duplicados(QWidget):
     def _al_pulsar(self, indice):
         if indice.column() == CASILLA:
             self.modelo.conmutar(indice.row())
+
+    def _abrir_asistente(self, abierto, recordar=True):
+        """Los dos botones y la "✕" del panel lo abren y lo cierran; se recuerda (D-07)."""
+        self.panel.setVisible(abierto)
+        self.asistente.setChecked(abierto)
+        self.laterales[0].setChecked(abierto)
+        if recordar:
+            datos = ajustes.leer(self._carpeta)
+            datos["asistente_abierto"] = abierto
+            ajustes.guardar(datos, self._carpeta)
 
     def _al_cambiar_las_marcas(self):
         self.mensaje.setText(mensaje_de_marcas(self.modelo.resultado))
