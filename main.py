@@ -12,9 +12,11 @@ __version__ = "3.0.0.dev0"
 def main():
     from PySide6.QtWidgets import QApplication
 
+    from gui import tema
     from gui.ventana import Ventana
 
     app = QApplication(sys.argv)
+    tema.aplicar(app)
     ventana = Ventana()
     ventana.showMaximized()
     return app.exec()

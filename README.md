@@ -16,6 +16,9 @@ Cleaner Pro 5.28 (`../01_fuente/SPEC.md`). Specs y plan: `../08_requerimientos/`
 | Que | Valor |
 |-----|-------|
 | Version | 3.0.0.dev0 |
-| Hecho | REQ-001: ventana vacia, tests, demos |
-| Tests | 2/2 |
-| Demos | 10 ventana vacia |
+| Hecho | REQ-001: ventana vacia, tests, demos. REQ-002: tema claro de DCP y componentes comunes |
+| Tests | 5/5 |
+| Demos | 10 ventana vacia, 11 galeria de componentes |
+
+Iconos de `assets/iconos/`: `fingerprint`, `check`, `info` y `play` son de Lucide (licencia
+ISC, `assets/iconos/LICENSE-lucide.txt`); el resto son propios.
