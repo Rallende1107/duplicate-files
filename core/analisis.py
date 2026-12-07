@@ -1,0 +1,264 @@
+"""Analisis de contenido exacto en Modo Regular (REQ-006).
+
+Recorre las rutas incluidas, agrupa por tamano y confirma por contenido: hash del tramo
+inicial y hash completo con el metodo elegido, o comparacion Byte-to-Byte. Un archivo o
+carpeta que no se puede leer se anota en omitidos y se sigue.
+"""
+
+import ntpath
+import os
+import stat
+import threading
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from core import hashes
+from core import rutas as reglas
+
+CONSTRUYENDO = "Construyendo lista de archivos…"
+COMPARANDO = "Comparando duplicados"
+HASH_TRAMO = "Calculando hashes (%s parcial) %s"
+HASH_COMPLETO = "Calculando hashes (%s) %s"
+BYTE_A_BYTE = "Comparando duplicados (Byte-to-Byte)"
+
+_NO_SE_RECORRE = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+
+
+class _Cancelado(Exception):
+    pass
+
+
+class Control:
+    """Pausa y cancelacion de un analisis; se usa desde otro hilo."""
+
+    def __init__(self):
+        self._sigue = threading.Event()
+        self._sigue.set()
+        self._cancelado = False
+        self.pausado = 0.0          # segundos que el analisis paso detenido
+
+    def pausar(self):
+        self._sigue.clear()
+
+    def reanudar(self):
+        self._sigue.set()
+
+    def cancelar(self):
+        self._cancelado = True
+        self._sigue.set()
+
+    def punto(self):
+        """Entre archivos: espera mientras haya pausa y corta si se cancelo."""
+        if not self._sigue.is_set():
+            inicio = time.monotonic()
+            self._sigue.wait()
+            self.pausado += time.monotonic() - inicio
+        if self._cancelado:
+            raise _Cancelado
+
+
+@dataclass
+class Archivo:
+    ruta: str
+    tamano: int
+    creado: float
+    modificado: float
+    protegido: bool
+
+
+@dataclass
+class Resultado:
+    archivos: int = 0
+    carpetas: int = 0
+    bytes: int = 0
+    por_extension: dict = field(default_factory=dict)   # "PNG" ("" si no tiene) -> bytes
+    grupos: list = field(default_factory=list)          # listas de dos o mas Archivo
+    omitidos: list = field(default_factory=list)
+    segundos: float = 0.0
+
+    @property
+    def en_grupos(self):
+        return sum(len(g) for g in self.grupos)
+
+    @property
+    def bytes_en_grupos(self):
+        return sum(a.tamano for g in self.grupos for a in g)
+
+    @property
+    def originales(self):
+        return len(self.grupos)
+
+    @property
+    def copias(self):
+        return self.en_grupos - len(self.grupos)
+
+    @property
+    def restantes(self):
+        return self.archivos - self.en_grupos
+
+    def tipos(self):
+        """(extension, bytes) de mayor a menor tamano."""
+        return sorted(self.por_extension.items(), key=lambda t: (-t[1], t[0]))
+
+
+class _Fases:
+    def __init__(self, progreso):
+        self._progreso = progreso or (lambda *a: None)
+        self._n = -1
+        self._nombre = ""
+
+    def nueva(self, nombre, hecho=None, total=None):
+        self._n += 1
+        self._nombre = nombre
+        self._progreso(self._n, nombre, hecho, total)
+
+    def avance(self, hecho, total):
+        self._progreso(self._n, self._nombre, hecho, total)
+
+
+def analizar(rutas, metodo, progreso=None, control=None, listado=None):
+    """Grupos de archivos con el mismo contenido; None si se cancelo.
+
+    `progreso(indice, fase, hecho, total)` publica el avance (hecho y total son None en una
+    fase sin contador). `listado(resultado)` recibe el recuento, todavia sin grupos, al
+    terminar de construir la lista.
+    """
+    control = control or Control()
+    fases = _Fases(progreso)
+    inicio = time.monotonic()
+    r = Resultado()
+    try:
+        fases.nueva(CONSTRUYENDO)
+        archivos = _listar(rutas, control, r)
+        if listado:
+            listado(r)
+        porciones = defaultdict(list)
+        for a in archivos:
+            porciones[a.tamano].append(a)
+        conjuntos = [c for c in porciones.values() if len(c) > 1]
+        fases.nueva(COMPARANDO, len(archivos), len(archivos))
+        if conjuntos and metodo == "Byte-to-Byte":
+            conjuntos = _byte_a_byte(conjuntos, fases, control, r.omitidos)
+        elif conjuntos:
+            for plantilla, limite in ((HASH_TRAMO, hashes.TRAMO), (HASH_COMPLETO, None)):
+                candidatos = sum(len(c) for c in conjuntos)
+                conjuntos = _por_hash(conjuntos, metodo, limite, plantilla, fases, control,
+                                      r.omitidos)
+                fases.nueva(COMPARANDO, candidatos, candidatos)
+                if not conjuntos:
+                    break
+    except _Cancelado:
+        return None
+    r.grupos = sorted((sorted(c, key=lambda a: ntpath.normcase(a.ruta)) for c in conjuntos),
+                      key=lambda g: ntpath.normcase(g[0].ruta))
+    r.segundos = time.monotonic() - inicio - control.pausado
+    return r
+
+
+def _listar(rutas, control, r):
+    """Archivos de las rutas incluidas; llena los recuentos y los omitidos de `r`."""
+    archivos, vistas = [], set()
+    for ruta in rutas:
+        if not ruta.incluida or not os.path.isdir(ruta.ruta):
+            continue
+        pendientes = [ntpath.normpath(ruta.ruta)]
+        while pendientes:
+            control.punto()
+            carpeta = pendientes.pop()
+            clave = ntpath.normcase(carpeta)
+            if clave in vistas:         # ya alcanzada por otra ruta
+                continue
+            try:
+                with os.scandir(carpeta) as entradas:
+                    entradas = sorted(entradas, key=lambda e: e.name.casefold())
+            except OSError:
+                r.omitidos.append(carpeta)
+                continue
+            vistas.add(clave)
+            protegida = reglas.protegido(rutas, ntpath.join(carpeta, "x"))
+            for e in entradas:
+                try:
+                    info = e.stat(follow_symlinks=False)
+                    enlace = e.is_symlink() or e.is_junction()
+                except OSError:
+                    r.omitidos.append(e.path)
+                    continue
+                if stat.S_ISDIR(info.st_mode) or enlace:
+                    if enlace or info.st_file_attributes & _NO_SE_RECORRE:
+                        r.omitidos.append(e.path)
+                    elif reglas.entra(rutas, ntpath.join(e.path, "x")):
+                        pendientes.append(e.path)
+                elif stat.S_ISREG(info.st_mode):
+                    archivos.append(Archivo(e.path, info.st_size,
+                                            getattr(info, "st_birthtime", info.st_ctime),
+                                            info.st_mtime, protegida))
+                    extension = ntpath.splitext(e.name)[1][1:].upper()
+                    r.por_extension[extension] = (r.por_extension.get(extension, 0)
+                                                  + info.st_size)
+                    r.bytes += info.st_size
+    r.archivos = len(archivos)
+    r.carpetas = len(vistas)
+    return archivos
+
+
+def _por_hash(conjuntos, metodo, limite, plantilla, fases, control, omitidos):
+    """Parte cada conjunto por el hash de sus archivos; una fase por unidad."""
+    por_unidad = defaultdict(list)
+    for c in conjuntos:
+        for a in c:
+            por_unidad[reglas.unidad(a.ruta)].append(a)
+    valor = {}
+    for unidad in sorted(por_unidad):
+        lote = por_unidad[unidad]
+        fases.nueva(plantilla % (metodo, unidad), 0, len(lote))
+        for n, a in enumerate(lote, 1):
+            control.punto()
+            try:
+                if os.path.getsize(a.ruta) != a.tamano:
+                    raise OSError("cambio de tamano")
+                valor[a.ruta] = hashes.hash_de_archivo(a.ruta, metodo, limite)
+            except OSError:
+                omitidos.append(a.ruta)
+            fases.avance(n, len(lote))
+    partidos = []
+    for c in conjuntos:
+        iguales = defaultdict(list)
+        for a in c:
+            if a.ruta in valor:
+                iguales[valor[a.ruta]].append(a)
+        partidos += [g for g in iguales.values() if len(g) > 1]
+    return partidos
+
+
+def _byte_a_byte(conjuntos, fases, control, omitidos):
+    """Parte cada conjunto comparando cada archivo con uno de cada clase ya formada."""
+    total = sum(len(c) for c in conjuntos)
+    fases.nueva(BYTE_A_BYTE, 0, total)
+    hechos, partidos = 0, []
+    for c in conjuntos:
+        clases = []
+        for a in c:
+            control.punto()
+            try:
+                clase = next((k for k in clases if _iguales(k[0].ruta, a.ruta)), None)
+                if clase is None:
+                    clases.append([a])
+                else:
+                    clase.append(a)
+            except OSError:
+                omitidos.append(a.ruta)
+            hechos += 1
+            fases.avance(hechos, total)
+        partidos += [k for k in clases if len(k) > 1]
+    return partidos
+
+
+def _iguales(una, otra):
+    with open(una, "rb") as f, open(otra, "rb") as g:
+        while True:
+            bloque = f.read(hashes.BLOQUE)
+            if bloque != g.read(hashes.BLOQUE):
+                return False
+            if not bloque:
+                return True

@@ -1,6 +1,6 @@
-"""Metodos de analisis de DCP (REQ-004): la lista y el hash de un archivo completo.
+"""Metodos de analisis de DCP (REQ-004, REQ-006): la lista y el hash de un archivo.
 
-Byte-to-Byte esta en la lista pero no calcula hash: su comparacion llega con REQ-006.
+Byte-to-Byte esta en la lista pero no calcula hash: compara contenidos (core.analisis).
 """
 
 import hashlib
@@ -10,6 +10,7 @@ import xxhash
 
 POR_DEFECTO = "MD5"
 BLOQUE = 1024 * 1024
+TRAMO = 16 * 1024           # tramo inicial del hash "parcial", el de DCP (REQ-006 D-07)
 
 
 class _Crc32:
@@ -44,12 +45,18 @@ def normalizar(metodo):
     return metodo if metodo in METODOS else POR_DEFECTO
 
 
-def hash_de_archivo(ruta, metodo):
-    """Hash en hexadecimal del archivo completo. Un archivo ilegible lanza OSError."""
+def hash_de_archivo(ruta, metodo, limite=None):
+    """Hash en hexadecimal del archivo, o solo de sus primeros `limite` bytes.
+
+    Un archivo ilegible lanza OSError.
+    """
     if metodo not in _NUEVO:
         raise ValueError("El metodo '%s' no calcula hash" % metodo)
     h = _NUEVO[metodo]()
     with open(ruta, "rb") as f:
-        while bloque := f.read(BLOQUE):
-            h.update(bloque)
+        if limite is not None:
+            h.update(f.read(limite))
+        else:
+            while bloque := f.read(BLOQUE):
+                h.update(bloque)
     return h.hexdigest()

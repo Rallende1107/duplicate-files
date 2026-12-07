@@ -86,3 +86,25 @@ def test_pestana_activa_es_cuatro_px_mas_alta(ventana):
     QApplication.processEvents()
     assert ventana.pestanas["inicio"].height() == tema.MAIN_TAB_HEIGHT
     assert ventana.pestanas["criterios"].height() == tema.MAIN_TAB_HEIGHT + 4
+
+
+def test_sin_grupos_de_carpetas_no_hay_pestana_de_carpetas(ventana):
+    ventana.fijar_recuentos(8, 0)
+    assert _visibles(ventana) == [clave for clave in TODAS if clave != "carpetas"]
+
+
+def test_banda_durante_el_analisis(ventana):
+    ventana.fijar_recuentos(576, 11)
+    ventana.fijar_analisis("buscando")
+    assert _visibles(ventana) == SIN_RESULTADOS
+    ventana._acomodar(5000)
+    assert _compactas(ventana) == {"inicio", "herramientas", "opciones"}
+    assert ventana.pestanas["analizar"].titulo == "Buscando"
+    assert not ventana.pestanas["herramientas"].isEnabled()
+    ventana.fijar_analisis("pausa")
+    assert ventana.pestanas["analizar"].titulo == "En pausa"
+    ventana.fijar_analisis(None)
+    ventana._acomodar(5000)
+    assert ventana.pestanas["analizar"].titulo == "Analizar ahora"
+    assert ventana.pestanas["herramientas"].isEnabled()
+    assert _compactas(ventana) == {"inicio"}

@@ -1,4 +1,4 @@
-"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005).
+"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005, REQ-006).
 
 Cada pagina llega con su REQ; las que faltan estan vacias.
 """
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from gui import tema
+from gui.buscando import Buscando
 from gui.componentes import imagen
 from gui.criterios import Criterios
 from gui.ubicacion import Ubicacion
@@ -34,6 +35,10 @@ PESTANAS = (
 SOLO_CON_RESULTADOS = {"archivos", "carpetas", "eliminar"}
 # sin resultados solo Inicio va sin texto; con resultados, tambien estas
 SOLO_ICONO_CON_RESULTADOS = {"inicio", "analizar", "eliminar", "herramientas", "opciones"}
+SOLO_ICONO_ANALIZANDO = {"inicio", "herramientas", "opciones"}
+# icono y titulo de la pestana de analisis segun el estado de Buscando
+CARA_DE_ANALIZAR = {None: ("play", "Analizar ahora"), "buscando": ("settings", "Buscando"),
+                    "pausa": ("pause", "En pausa")}
 RECUENTOS = {"archivos", "carpetas"}        # su subtitulo va centrado
 
 _MARGEN = 10        # a cada lado del contenido de una pestana con texto
@@ -54,6 +59,7 @@ class Pestana(QPushButton):
         self.titulo = titulo
         self.setCheckable(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._color = color
         self._icono = QLabel()
         self._icono.setPixmap(imagen(nombre_icono, color, tema.MAIN_TAB_ICON, 1.2))
         self._icono.setFixedSize(tema.MAIN_TAB_ICON, tema.MAIN_TAB_ICON)
@@ -89,6 +95,16 @@ class Pestana(QPushButton):
         self._subtitulo.setAlignment(Qt.AlignmentFlag.AlignHCenter if centrado
                                      else Qt.AlignmentFlag.AlignLeft)
         self._ajustar()
+
+    def fijar_cara(self, nombre_icono, titulo, cursiva=False):
+        """Otro icono y otro titulo: la pestana de analisis mientras se busca (REQ-006)."""
+        self.titulo = titulo
+        self._icono.setPixmap(imagen(nombre_icono, self._color, tema.MAIN_TAB_ICON, 1.2))
+        fuente = self._titulo.font()
+        fuente.setItalic(cursiva)
+        self._titulo.setFont(fuente)
+        self._titulo.setText(titulo)
+        self.compactar(self._compacta)
 
     def compacta(self):
         return self._compacta
@@ -135,7 +151,10 @@ class Ventana(QMainWindow):
         self.pestanas = {}
         self.criterios = Criterios(carpeta_ajustes)
         self.ubicacion = Ubicacion(carpeta_ajustes)
-        paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion}
+        self.buscando = Buscando(self.criterios, self.ubicacion, carpeta_ajustes)
+        self.buscando.cambio.connect(self._al_cambiar_el_analisis)
+        paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion,
+                   "analizar": self.buscando}
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
             p = Pestana(titulo, subtitulo, nombre_icono, color)
             self.pestanas[clave] = p
@@ -153,11 +172,15 @@ class Ventana(QMainWindow):
         self.setCentralWidget(marco)
 
         self._archivos = 0
+        self._analisis = None
         self.pestanas["inicio"].setChecked(True)
         self.fijar_recuentos(0, 0)
 
     def fijar_recuentos(self, archivos, grupos_carpetas):
-        """Con 0 archivos duplicados, banda sin resultados; con mas, las nueve pestanas."""
+        """Con 0 archivos duplicados, banda sin resultados; con mas, las de resultados.
+
+        "Carpetas duplicadas" solo se muestra si hay algun grupo de carpetas (REQ-006).
+        """
         self._archivos = archivos
         self.pestanas["archivos"].fijar_subtitulo("%d archivos" % archivos, True)
         self.pestanas["carpetas"].fijar_subtitulo(
@@ -165,15 +188,41 @@ class Ventana(QMainWindow):
             else "%d grupos de carpetas" % grupos_carpetas, True)
         for clave in SOLO_CON_RESULTADOS:
             self.pestanas[clave].setVisible(archivos > 0)
+        self.pestanas["carpetas"].setVisible(archivos > 0 and grupos_carpetas > 0)
         if self._grupo.checkedButton().isHidden():
             self.pestanas["analizar"].setChecked(True)
         self._acomodar()
+
+    def fijar_analisis(self, estado):
+        """Banda durante un analisis ("buscando" o "pausa"); None al terminar (REQ-006)."""
+        self._analisis = estado
+        nombre_icono, titulo = CARA_DE_ANALIZAR[estado]
+        self.pestanas["analizar"].fijar_cara(nombre_icono, titulo, estado == "pausa")
+        self.pestanas["herramientas"].setEnabled(estado is None)
+        if estado:                  # al empezar se descarta el resultado anterior
+            self.fijar_recuentos(0, 0)
+        else:
+            self._acomodar()
+
+    def _al_cambiar_el_analisis(self):
+        pagina = self.buscando
+        self.fijar_analisis(pagina.estado)
+        if pagina.estado is None:
+            archivos = pagina.resultado.en_grupos if pagina.resultado else 0
+            self.fijar_recuentos(archivos, 0)
+            if archivos and pagina.ir_a_resultados.isChecked():
+                self.pestanas["archivos"].setChecked(True)
+
+    def closeEvent(self, evento):
+        self.buscando.detener()         # un analisis en marcha se cancela antes de cerrar
+        super().closeEvent(evento)
 
     def _acomodar(self, ancho=None):
         """Las pestanas de texto pasan a solo icono si la banda no cabe en `ancho`."""
         if ancho is None:
             ancho = self.width() - 2 * tema.FRAME
-        solo_icono = SOLO_ICONO_CON_RESULTADOS if self._archivos else {"inicio"}
+        solo_icono = (SOLO_ICONO_ANALIZANDO if self._analisis
+                      else SOLO_ICONO_CON_RESULTADOS if self._archivos else {"inicio"})
         visibles = [p for p in self.pestanas.values() if not p.isHidden()]
         for todas in (False, True):
             for clave, p in self.pestanas.items():

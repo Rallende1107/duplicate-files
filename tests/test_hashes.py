@@ -55,3 +55,13 @@ def test_byte_to_byte_no_calcula_hash(tmp_path):
     archivo.write_bytes(b"abc")
     with pytest.raises(ValueError, match="Byte-to-Byte"):
         hashes.hash_de_archivo(archivo, "Byte-to-Byte")
+
+
+def test_hash_del_tramo_lee_solo_el_tramo(tmp_path):
+    comun = b"x" * hashes.TRAMO
+    for nombre, cola in (("a.bin", b"a"), ("b.bin", b"b")):
+        (tmp_path / nombre).write_bytes(comun + cola)
+    tramos = {hashes.hash_de_archivo(tmp_path / n, "MD5", hashes.TRAMO) for n in ("a.bin", "b.bin")}
+    completos = {hashes.hash_de_archivo(tmp_path / n, "MD5") for n in ("a.bin", "b.bin")}
+    assert (len(tramos), len(completos)) == (1, 2)
+    assert hashes.TRAMO == 16 * 1024

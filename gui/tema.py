@@ -17,6 +17,7 @@ CHROME_FRAME = "#6CA0C3"
 BACKGROUND_CONTENT = "#FFFFFF"
 BACKGROUND_SURFACE = "#F5F5F5"
 BACKGROUND_PANEL_MUTED = "#F9F9F9"
+BACKGROUND_PAGE_MUTED = "#EFEFEF"     # fondo de la pagina Buscando
 BACKGROUND_SCROLLBAR_TRACK = "#F0F0F0"
 BACKGROUND_SCROLLBAR_THUMB = "#CDCDCD"
 # color.brand
@@ -30,7 +31,9 @@ STATE_DROPDOWN_SELECTED = "#CBE8F6"
 STATE_BUTTON_HOVER_BORDER = "#FF6D52"
 STATE_METER_OK = "#228B22"
 STATE_METER_CRITICAL = "#FF6347"    # tambien el rotulo de la lista de rutas vacia
-STATE_METER_TRACK = "#E6E6E6"
+STATE_METER_TRACK = "#E6E6E6"       # tambien la pista de la barra de fase
+STATE_PROGRESS_DONE = "#80C5C5"     # barra de fase terminada
+STATE_CANCELLED = "#FF6347"         # cabecera de un analisis cancelado (SPEC 12.10)
 # color.text
 TEXT_PRIMARY = "#000000"
 TEXT_SECONDARY = "#696969"          # tambien iconos de boton (REQ-002 D-04)
@@ -50,6 +53,13 @@ ICON_GREEN = "#8CC051"
 ICON_GREEN_DARK = "#6D913F"
 ICON_RED = "#E9573E"
 ICON_FOLDER = "#F6BB43"
+# color.chart: medidos en las capturas 07d, 07e, 07g y 07j (SPEC 12.2 y 12.10)
+CHART_SERIES = ("#FF4A46", "#008941", "#006FA6", "#A30059", "#FFDBE5", "#7A4900", "#0000A6",
+                "#63FFAC", "#B79762", "#004D43", "#8FB0FF", "#997D87", "#5A0007", "#809693")
+CHART_OTHER = "#1051AD"
+CHART_COPIES = "#FF6347"
+CHART_ORIGINALS = "#2E8B57"
+CHART_REMAINING = "#B0C4DE"
 
 # typography
 FONT_BASE = "Segoe UI"
@@ -91,6 +101,11 @@ METER_WIDTH = 50
 METER_HEIGHT = 18
 ARROW_BUTTON_WIDTH = 32
 ARROW_BUTTON_HEIGHT = 46
+SEARCH_PAGE_MARGIN = 50             # Buscando: medidas leidas de 07-buscando.png y 07k
+PHASE_ROW_HEIGHT = 26
+PHASE_BAR_HEIGHT = 6
+CHART_DIAMETER = 400
+CHART_TAB_HEIGHT = 42
 RADIUS_SECTION_HEADER = 4
 RADIUS_BUTTON = 3
 
@@ -104,6 +119,7 @@ def _hoja():
     v["alto_subpestana"] = SIDE_TAB_HEIGHT - 2
     v["alto_conmutador"] = TOGGLE_HEIGHT - 2
     v["alto_flecha"] = ARROW_BUTTON_HEIGHT - 2
+    v["alto_pestana_grafico"] = CHART_TAB_HEIGHT - 1
     return """
 QPushButton {{
     min-height: {alto_boton}px; max-height: {alto_boton}px; padding: 0 8px;
@@ -158,6 +174,31 @@ Medida::chunk {{ background: {STATE_METER_OK}; }}
 #rutas QHeaderView::section {{ font-weight: normal; }}
 QSplitter::handle {{ background: {CHROME_FRAME}; }}
 QSplitter::handle:horizontal {{ width: 3px; }}
+Buscando {{ background: {BACKGROUND_PAGE_MUTED}; }}
+Buscando #caja, Buscando #lienzo {{
+    background: {BACKGROUND_CONTENT}; border: 1px solid {BORDER_BUTTON};
+}}
+Buscando #aviso {{ background: {BACKGROUND_CONTENT}; border: 1px solid {BRAND_DANGER}; }}
+Buscando #separador {{ background: {BORDER_CONTROL}; border: none; }}
+Buscando #unidadResumen {{ font-family: "{FONT_MONOSPACE}"; text-decoration: underline; }}
+Buscando #mono {{ font-family: "{FONT_MONOSPACE}"; font-size: {FONT_TAB_SUBTITLE}px; }}
+Buscando #tiempo {{ font-size: {FONT_TAB_TITLE}px; }}
+Buscando #valorTiempo {{ font-size: {FONT_TAB_TITLE}px; font-weight: bold; }}
+Buscando #enlace {{
+    border: none; background: transparent; padding: 0; text-decoration: underline;
+}}
+PestanaGrafico {{
+    min-height: {alto_pestana_grafico}px; max-height: {alto_pestana_grafico}px;
+    padding: 0 14px; border-bottom: none; border-radius: 0;
+    border-top-left-radius: {RADIUS_MAIN_TAB}px; border-top-right-radius: {RADIUS_MAIN_TAB}px;
+}}
+PestanaGrafico:hover {{ border-color: {BORDER_BUTTON}; }}
+PestanaGrafico:checked {{ background: {STATE_ACTIVE}; }}
+BarraFase {{
+    min-height: {PHASE_BAR_HEIGHT}px; max-height: {PHASE_BAR_HEIGHT}px;
+    background: {STATE_METER_TRACK}; border: none; border-radius: 0;
+}}
+BarraFase::chunk {{ background: {BRAND_SECONDARY}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 

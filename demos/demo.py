@@ -1,14 +1,16 @@
 """Demos reales: abren la aplicacion en un estado concreto para mirarla.
 
-    python demos/demo.py N [--foto] [--cerrar]
+    python demos/demo.py N [--foto] [--cerrar] [--lento]
 
 --foto    guarda demos/capturas/N-nombre.png (solo la ventana propia)
 --cerrar  cierra sola al terminar (humo: codigo 0 si no hubo errores)
+--lento   solo la 16: no analiza sola y cada hash tarda, para probar pausa y cancelar
 """
 
 import argparse
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -17,6 +19,7 @@ sys.path.insert(0, str(RAIZ))
 from PySide6.QtCore import QTimer                      # noqa: E402
 from PySide6.QtWidgets import QApplication              # noqa: E402
 
+from core import hashes                                 # noqa: E402
 from gui import tema                                    # noqa: E402
 from gui.ventana import Ventana                         # noqa: E402
 
@@ -42,6 +45,35 @@ def ubicacion(ventana):
     ventana.pestanas["ubicacion"].click()
 
 
+def buscando(ventana, lento=False):
+    """Dos carpetas gemelas con varios tipos de archivo, mas archivos sin duplicado."""
+    ventana._temporal = tempfile.TemporaryDirectory()
+    raiz = Path(ventana._temporal.name)
+    tipos = (".png", ".rpy", ".txt", ".ogg", ".json", ".ttf")
+    for carpeta in ("gui", "gui - copia"):
+        for sub in ("", "overlay", "phone/overlay"):
+            destino = raiz / "game" / carpeta / sub
+            destino.mkdir(parents=True)
+            for i, tipo in enumerate(tipos):
+                (destino / ("archivo%d%s" % (i, tipo))).write_bytes(
+                    (sub + tipo).encode() * 400 * (i + 1))
+    for i in range(5):
+        (raiz / "game" / ("suelto%d.dat" % i)).write_bytes(bytes([i]) * 3000 * (i + 1))
+    ventana.ubicacion.anadir(raiz / "game")
+    ventana.pestanas["analizar"].click()
+    pagina = ventana.buscando
+    if lento:
+        real = hashes.hash_de_archivo
+
+        def despacio(*args):
+            time.sleep(0.4)
+            return real(*args)
+        hashes.hash_de_archivo = despacio
+        return
+    pagina.analizar()
+    while pagina.estado:
+        QApplication.processEvents()
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -50,6 +82,7 @@ DEMOS = {
     13: ("banda-con-resultados", lambda ventana: ventana.fijar_recuentos(576, 11)),
     14: ("criterios", criterios),
     15: ("ubicacion", ubicacion),
+    16: ("buscando", buscando),
 }
 
 
@@ -58,6 +91,7 @@ def main():
     ap.add_argument("n", type=int, choices=sorted(DEMOS))
     ap.add_argument("--foto", action="store_true")
     ap.add_argument("--cerrar", action="store_true")
+    ap.add_argument("--lento", action="store_true")
     a = ap.parse_args()
     nombre, preparar = DEMOS[a.n]
 
@@ -68,7 +102,10 @@ def main():
     ventana.showMaximized()
 
     def listo():
-        preparar(ventana)
+        if a.lento and a.n == 16:
+            buscando(ventana, lento=True)
+        else:
+            preparar(ventana)
         app.processEvents()             # que lo recien armado se acomode antes de la foto
         if a.foto:
             destino = RAIZ / "demos" / "capturas"
