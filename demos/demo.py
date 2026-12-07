@@ -27,6 +27,21 @@ def criterios(ventana):
     ventana.criterios.avanzada.setChecked(True)
 
 
+def ubicacion(ventana):
+    """Cuatro carpetas temporales: normal, excluida, protegida y una que ya no existe."""
+    ventana._temporal = tempfile.TemporaryDirectory()      # vive lo que la ventana
+    pagina = ventana.ubicacion
+    creadas = {}
+    for nombre in ("normal", "excluida", "protegida", "borrada"):
+        carpeta = Path(ventana._temporal.name) / nombre
+        carpeta.mkdir()
+        creadas[nombre] = pagina.anadir(carpeta)
+    (Path(ventana._temporal.name) / "borrada").rmdir()
+    pagina.conmutar(creadas["excluida"], "incluida")
+    pagina.conmutar(creadas["protegida"], "protegida")
+    ventana.pestanas["ubicacion"].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -34,6 +49,7 @@ DEMOS = {
     12: ("banda-sin-resultados", lambda ventana: None),
     13: ("banda-con-resultados", lambda ventana: ventana.fijar_recuentos(576, 11)),
     14: ("criterios", criterios),
+    15: ("ubicacion", ubicacion),
 }
 
 

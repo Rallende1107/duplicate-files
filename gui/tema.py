@@ -28,6 +28,9 @@ STATE_ACTIVE = "#FFFFBB"
 STATE_MENU_HOVER = "#FFFFE0"
 STATE_DROPDOWN_SELECTED = "#CBE8F6"
 STATE_BUTTON_HOVER_BORDER = "#FF6D52"
+STATE_METER_OK = "#228B22"
+STATE_METER_CRITICAL = "#FF6347"    # tambien el rotulo de la lista de rutas vacia
+STATE_METER_TRACK = "#E6E6E6"
 # color.text
 TEXT_PRIMARY = "#000000"
 TEXT_SECONDARY = "#696969"          # tambien iconos de boton (REQ-002 D-04)
@@ -46,6 +49,7 @@ ICON_BLUE = "#3D73AD"
 ICON_GREEN = "#8CC051"
 ICON_GREEN_DARK = "#6D913F"
 ICON_RED = "#E9573E"
+ICON_FOLDER = "#F6BB43"
 
 # typography
 FONT_BASE = "Segoe UI"
@@ -76,6 +80,17 @@ GRID_ROW_HEIGHT = 22                # cada tabla la aplica: la hoja de estilos n
 MENU_ITEM_HEIGHT = 22
 CHECKBOX = 16
 LIST_ICON = 16
+FOLDER_PANEL_WIDTH = 415            # Ubicacion: medidas leidas de 06-ubicacion.png
+ROUTE_COLUMN_WIDTH = 640
+TOGGLE_COLUMN_WIDTH = 100
+TOGGLE_ROW_HEIGHT = 29
+TOGGLE_WIDTH = 88
+TOGGLE_HEIGHT = 24
+DRIVE_HEADER_HEIGHT = 46
+METER_WIDTH = 50
+METER_HEIGHT = 18
+ARROW_BUTTON_WIDTH = 32
+ARROW_BUTTON_HEIGHT = 46
 RADIUS_SECTION_HEADER = 4
 RADIUS_BUTTON = 3
 
@@ -87,6 +102,8 @@ def _hoja():
     v["alto_principal"] = PRIMARY_BUTTON_HEIGHT - 2
     v["casilla"] = CHECKBOX - 2
     v["alto_subpestana"] = SIDE_TAB_HEIGHT - 2
+    v["alto_conmutador"] = TOGGLE_HEIGHT - 2
+    v["alto_flecha"] = ARROW_BUTTON_HEIGHT - 2
     return """
 QPushButton {{
     min-height: {alto_boton}px; max-height: {alto_boton}px; padding: 0 8px;
@@ -121,6 +138,26 @@ Expansor {{ border: none; background: transparent; padding: 0; text-align: left;
 Opcion {{ border: 1px solid transparent; border-radius: {RADIUS_BUTTON}px; }}
 Opcion[elegida="true"] {{ background: {STATE_ACTIVE}; border-color: {BORDER_BUTTON}; }}
 Criterios #panel {{ border: 1px solid {BORDER_BUTTON}; }}
+Conmutador {{
+    min-height: {alto_conmutador}px; max-height: {alto_conmutador}px; padding: 0 4px;
+}}
+Conmutador::menu-indicator {{
+    image: url({url}/flecha-abajo.svg); width: 10px; height: 6px;
+    subcontrol-position: right center; right: 6px;
+}}
+Flecha {{ min-height: {alto_flecha}px; max-height: {alto_flecha}px; padding: 0; }}
+Medida {{ background: {STATE_METER_TRACK}; border: none; border-radius: 0; }}
+Medida::chunk {{ background: {STATE_METER_OK}; }}
+#plegar {{ border: none; background: transparent; padding: 0; }}
+#unidad {{ color: {ICON_BLUE}; font-weight: bold; }}
+#espacio {{ font-family: "{FONT_MONOSPACE}"; font-style: italic; }}
+#rotulo {{
+    background: {STATE_METER_CRITICAL}; color: {TEXT_ON_BRAND};
+    font-size: 24px; padding: 6px 8px;
+}}
+#rutas QHeaderView::section {{ font-weight: normal; }}
+QSplitter::handle {{ background: {CHROME_FRAME}; }}
+QSplitter::handle:horizontal {{ width: 3px; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 
