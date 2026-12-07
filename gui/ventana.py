@@ -1,4 +1,4 @@
-"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003).
+"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005).
 
 Cada pagina llega con su REQ; las que faltan estan vacias.
 """
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
 from gui import tema
 from gui.componentes import imagen
 from gui.criterios import Criterios
+from gui.ubicacion import Ubicacion
 from main import __app_name__
 
 ICONO = Path(__file__).resolve().parent.parent / "assets" / "app.ico"
@@ -133,12 +134,14 @@ class Ventana(QMainWindow):
         self._grupo = QButtonGroup(self)
         self.pestanas = {}
         self.criterios = Criterios(carpeta_ajustes)
+        self.ubicacion = Ubicacion(carpeta_ajustes)
+        paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion}
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
             p = Pestana(titulo, subtitulo, nombre_icono, color)
             self.pestanas[clave] = p
             self._grupo.addButton(p, i)
             banda.addWidget(p, 0, Qt.AlignmentFlag.AlignBottom)
-            self._pila.addWidget(self.criterios if clave == "criterios" else QWidget())
+            self._pila.addWidget(paginas.get(clave) or QWidget())
         banda.addStretch()
         self._grupo.idToggled.connect(
             lambda i, activa: activa and self._pila.setCurrentIndex(i))
