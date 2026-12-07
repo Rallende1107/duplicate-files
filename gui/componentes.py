@@ -64,12 +64,23 @@ class Cabecera(QFrame):
         fila = QHBoxLayout(self)
         fila.setContentsMargins(10, 0, 10, 0)
         fila.setSpacing(16)
-        fila.addWidget(_etiqueta_icono(nombre_icono, tema.TEXT_ON_BRAND, 24))
-        fila.addWidget(QLabel(titulo))
+        self._icono = _etiqueta_icono(nombre_icono, tema.TEXT_ON_BRAND, 24)
+        self._titulo = QLabel(titulo)
+        fila.addWidget(self._icono)
+        fila.addWidget(self._titulo)
         self.ayuda = BotonAyuda() if ayuda else None
         if ayuda:
             fila.addWidget(self.ayuda)
         fila.addStretch()
+
+    def titulo(self):
+        return self._titulo.text()
+
+    def fijar(self, titulo, nombre_icono, color):
+        """Cambia titulo, icono y color: la cabecera de estado de Buscando."""
+        self._titulo.setText(titulo)
+        self._icono.setPixmap(imagen(nombre_icono, tema.TEXT_ON_BRAND, 24))
+        self.setStyleSheet("Cabecera { background: %s; }" % color)
 
 
 class Subpestana(QPushButton):

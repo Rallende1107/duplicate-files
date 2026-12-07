@@ -24,6 +24,11 @@ def _partes(ruta):
     return PureWindowsPath(ntpath.normcase(ntpath.normpath(str(ruta)))).parts
 
 
+def unidad(ruta):
+    """La unidad de una ruta, con barra: "C:\\"."""
+    return ntpath.splitdrive(str(ruta))[0].upper() + "\\"
+
+
 def anadir(rutas, ruta):
     """Suma la ruta a la lista si no estaba; devuelve la de la lista (nueva o existente)."""
     partes = _partes(ruta)
