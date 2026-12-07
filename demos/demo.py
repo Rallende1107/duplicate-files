@@ -74,8 +74,8 @@ def buscando(ventana, lento=False):
     while pagina.estado:
         QApplication.processEvents()
 
-def duplicados(ventana):
-    """Como SPEC 12: dos carpetas gemelas de 14 archivos, una protegida y la otra marcada."""
+def _gemelas(ventana):
+    """Como SPEC 12: dos carpetas gemelas de 14 archivos, una de ellas protegida."""
     ventana._temporal = tempfile.TemporaryDirectory()
     raiz = Path(ventana._temporal.name) / "game"
     nombres = ("backgroundhovermouse_idle", "gallery_ground_rectangles", "keyboard",
@@ -94,10 +94,23 @@ def duplicados(ventana):
     ventana.buscando.analizar()
     while ventana.buscando.estado:
         QApplication.processEvents()
-    pagina = ventana.duplicados
+    return ventana.duplicados
+
+
+def duplicados(ventana):
+    """La otra carpeta, marcada a mano."""
+    pagina = _gemelas(ventana)
     for fila in range(pagina.modelo.rowCount()):
         if not pagina.modelo.archivo(fila).protegido:
             pagina.modelo.conmutar(fila)
+    pagina.lista.selectRow(1)
+    ventana.pestanas["archivos"].click()
+
+
+def asistente(ventana):
+    """Como 13d: panel abierto y "Seleccionar por grupo" pulsado."""
+    pagina = _gemelas(ventana)
+    pagina.panel.seleccionar.click()
     pagina.lista.selectRow(1)
     ventana.pestanas["archivos"].click()
 
@@ -112,6 +125,7 @@ DEMOS = {
     15: ("ubicacion", ubicacion),
     16: ("buscando", buscando),
     17: ("archivos-duplicados", duplicados),
+    18: ("asistente-de-seleccion", asistente),
 }
 
 

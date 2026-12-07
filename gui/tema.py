@@ -110,6 +110,7 @@ CHART_TAB_HEIGHT = 42
 STATUS_BAR_HEIGHT = 32              # Archivos duplicados: medidas leidas de 08k y 13d
 SIDE_ICON_BUTTON = 40
 LIST_MODE_BUTTON = 32
+ASSISTANT_PANEL_WIDTH = 468         # Asistente de Seleccion: leido de 13d
 RESULT_COLUMN_WIDTHS = (24, 225, 550, 150, 30, 150, 150, 150, 150, 150)
 RADIUS_SECTION_HEADER = 4
 RADIUS_BUTTON = 3
@@ -220,7 +221,25 @@ Duplicados #modo {{
     min-width: {lado_modo}px; max-width: {lado_modo}px; padding: 0;
     border-color: {BORDER_CONTROL};
 }}
-Duplicados #modo:checked {{ background: {STATE_ACTIVE}; }}
+Duplicados #modo:checked, Duplicados #asistente:checked, Duplicados #lateral:checked {{
+    background: {STATE_ACTIVE};
+}}
+Asistente {{ border: 1px solid {BORDER_BUTTON}; }}
+Asistente QScrollArea {{ border: none; }}
+Asistente #titulo {{
+    background: {BRAND_SECONDARY}; color: {TEXT_ON_BRAND}; font-weight: bold;
+    font-size: {FONT_SECTION_HEADER}px; padding: 2px 12px;
+    border-radius: {RADIUS_SECTION_HEADER}px;
+}}
+Asistente #seccion {{
+    border: none; background: transparent; padding: 0; text-align: left;
+    font-size: {FONT_TAB_TITLE}px;
+}}
+Asistente #seccion:disabled {{ color: {TEXT_PRIMARY}; }}
+Asistente #negrita {{ font-weight: bold; }}
+Asistente #reglas {{ border: none; border-left: 2px solid {BRAND_SECONDARY}; }}
+Asistente #cuadrado {{ min-width: 20px; max-width: 20px; padding: 0; }}
+Asistente #separador {{ background: {BORDER_BUTTON}; border: none; }}
 Duplicados #modo:hover {{ border-color: {BORDER_CONTROL}; }}
 Duplicados #desplegable {{ padding-right: 22px; border-color: {BORDER_CONTROL}; }}
 Duplicados #desplegable::menu-indicator {{
