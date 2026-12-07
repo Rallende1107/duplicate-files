@@ -25,6 +25,8 @@ from galeria import galeria                             # noqa: E402
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
     11: ("galeria-de-componentes", galeria),
+    12: ("banda-sin-resultados", lambda ventana: None),
+    13: ("banda-con-resultados", lambda ventana: ventana.fijar_recuentos(576, 11)),
 }
 
 

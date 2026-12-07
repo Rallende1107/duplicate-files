@@ -9,12 +9,16 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushB
 from gui import tema
 
 
-def imagen(nombre, color, lado):
-    """Icono de assets/iconos pintado de un color, como imagen de `lado` px."""
+def imagen(nombre, color, lado, trazo=2):
+    """Icono de assets/iconos pintado de un color, como imagen de `lado` px.
+
+    `trazo` es el grosor de linea en la rejilla de 24 del SVG (2 = el original).
+    """
     archivo = tema.ICONOS / (nombre + ".svg")
     if not archivo.is_file():
         raise FileNotFoundError("No existe el icono '%s' (%s)" % (nombre, archivo))
     svg = archivo.read_text(encoding="utf-8").replace("currentColor", color)
+    svg = svg.replace('stroke-width="2"', 'stroke-width="%s"' % trazo)
     escala = QApplication.instance().devicePixelRatio()
     pm = QPixmap(round(lado * escala), round(lado * escala))
     pm.fill(Qt.GlobalColor.transparent)

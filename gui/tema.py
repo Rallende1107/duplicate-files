@@ -11,6 +11,8 @@ from PySide6.QtGui import QColor, QFont, QPalette
 
 ICONOS = Path(__file__).resolve().parent.parent / "assets" / "iconos"
 
+# color.chrome
+CHROME_FRAME = "#6CA0C3"
 # color.background
 BACKGROUND_CONTENT = "#FFFFFF"
 BACKGROUND_SURFACE = "#F5F5F5"
@@ -39,8 +41,11 @@ BORDER_BUTTON = "#DCDCDC"           # tambien iconos deshabilitados (REQ-002 D-0
 BORDER_INPUT = "#ABADB3"
 BORDER_CHECKBOX = "#606060"
 # color.icon
+ICON_ORANGE = "#E67E22"
 ICON_BLUE = "#3D73AD"
+ICON_GREEN = "#8CC051"
 ICON_GREEN_DARK = "#6D913F"
+ICON_RED = "#E9573E"
 
 # typography
 FONT_BASE = "Segoe UI"
@@ -51,6 +56,14 @@ FONT_TAB_SUBTITLE = 11
 FONT_SECTION_HEADER = 17
 
 # size / spacing / radius
+FRAME = 10
+TAB_STRIP_HEIGHT = 69
+TAB_GAP = 6
+MAIN_TAB_HEIGHT = 60
+MAIN_TAB_ACTIVE_EXTRA = 4           # la activa es 4 px mas alta
+MAIN_TAB_ICON_ONLY_WIDTH = 63
+MAIN_TAB_ICON = 40
+RADIUS_MAIN_TAB = 6
 SECTION_HEADER_HEIGHT = 42
 PAGE_HEADER_HEIGHT = 40
 SIDE_TAB_WIDTH = 172
@@ -97,6 +110,13 @@ Subpestana {{
 }}
 Subpestana:hover {{ border-color: {BORDER_CONTROL}; }}
 Subpestana:checked {{ background: {STATE_ACTIVE}; }}
+Pestana {{
+    min-height: 0; max-height: {TAB_STRIP_HEIGHT}px; padding: 0;
+    border: 1px solid {BORDER_CONTROL}; border-bottom: none; border-radius: 0;
+    border-top-left-radius: {RADIUS_MAIN_TAB}px; border-top-right-radius: {RADIUS_MAIN_TAB}px;
+}}
+Pestana:hover {{ border-color: {BORDER_CONTROL}; }}
+Pestana:checked {{ background: {STATE_ACTIVE}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 
