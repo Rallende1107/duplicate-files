@@ -5,8 +5,9 @@ panel del Asistente de Seleccion (REQ-008) esta en gui.asistente y el menu de fi
 en gui.menu_fila; sus entradas y los atajos llaman a los metodos de Duplicados. Los filtros
 (REQ-010) ocultan filas sin quitarlas del resultado: que filas pasan lo decide core.filtros y
 el menu esta en gui.filtros. La busqueda, Previsualizar y el reproductor (REQ-011) estan en
-gui.busqueda, gui.previsualizar y gui.reproductor. Los otros modos de lista y la ayuda van
-deshabilitados hasta su REQ (plan DC-10).
+gui.busqueda, gui.previsualizar y gui.reproductor. Los modos de lista (REQ-012): la lista con
+vista previa es esta misma tabla con una columna mas; las miniaturas, gui.miniaturas. La ayuda
+va deshabilitada hasta su REQ (plan DC-10).
 """
 
 import ctypes
@@ -18,10 +19,11 @@ import time
 
 from PySide6.QtCore import (QAbstractTableModel, QFileInfo, QItemSelectionModel, QModelIndex,
                             QSize, Qt, Signal)
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPen, QShortcut
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileIconProvider, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
-                               QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout,
+                               QWidget)
 
 from core import ajustes, formato, rutas, seleccion
 from core.filtros import Filtros, visibles, vista
@@ -29,13 +31,17 @@ from gui import filtros as menu_filtros
 from gui import menu_fila, tema
 from gui.asistente import Asistente
 from gui.busqueda import Busqueda
-from gui.previsualizar import Previsualizar
-from gui.reproductor import Reproductor
 from gui.componentes import icono, imagen
+from gui.miniaturas import Mosaico
+from gui.previsualizar import Previsualizar, cargar, es_imagen
+from gui.reproductor import Reproductor
 
 COLUMNAS = ("", "Nombre de archivo", "Ruta", "Unidad", "G", "Tamaño", "Creado", "Modificado",
             "Tipo de Archivo", "Hash")
 CASILLA, NOMBRE, RUTA, UNIDAD, GRUPO, TAMANO, CREADO, MODIFICADO, TIPO, HASH = range(10)
+VISTA = 10                      # "Vista previa": solo en ese modo, se ve delante del nombre (17a)
+MODOS = ("detalles", "vista_previa", "miniaturas")     # en ajustes.json, "modo_de_lista"
+ALTO_CON_IMAGEN, ALTO_SIN_IMAGEN = 94, 31              # filas de la lista con vista previa
 # el desplegable de la busqueda (17m); "Enlaces" se omite por ahora (D-06)
 BUSCABLES = [(COLUMNAS[c], c) for c in (NOMBRE, RUTA, UNIDAD, TAMANO, CREADO, MODIFICADO, TIPO,
                                         HASH)]
@@ -149,9 +155,12 @@ class Modelo(QAbstractTableModel):
         self._iconos = {}               # extension -> icono de Windows
         self._proveedor = QFileIconProvider()
         self._dibujos = {}
+        self.con_vista = False          # la columna "Vista previa" (REQ-012)
+        self._previas = {}              # ruta -> lo que se pinta en ella, al pintarse
 
     def fijar(self, resultado):
         self.beginResetModel()
+        self._previas.clear()
         self.resultado = resultado
         self._filas = [a for grupo in (resultado.grupos if resultado else ()) for a in grupo]
         self.endResetModel()
@@ -166,6 +175,31 @@ class Modelo(QAbstractTableModel):
 
     def filas(self):
         return list(self._filas)
+
+    def fijar_vista(self, con_vista):
+        """Pone o quita la columna "Vista previa"; reinicia la lista."""
+        if con_vista != self.con_vista:
+            self.beginResetModel()
+            self.con_vista = con_vista
+            self.endResetModel()
+
+    def alto(self, fila):
+        """Alto de la fila en la lista con vista previa (17a)."""
+        return ALTO_CON_IMAGEN if es_imagen(self._filas[fila].ruta) else ALTO_SIN_IMAGEN
+
+    def previa(self, fila):
+        """Lo de "Vista previa": la miniatura, o el icono grande del tipo si no es imagen."""
+        ruta = self._filas[fila].ruta
+        if ruta not in self._previas:
+            leida = cargar(ruta, True)[0] if es_imagen(ruta) else None
+            if leida is not None:
+                self._previas[ruta] = QPixmap.fromImage(leida.scaled(
+                    tema.RESULT_PREVIEW_WIDTH - 2, ALTO_CON_IMAGEN - 2,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))
+            else:
+                self._previas[ruta] = self._icono_del_tipo(ruta).pixmap(24, 24)
+        return self._previas[ruta]
 
     def sincronizar(self):
         """Saca las filas de los archivos que ya no estan en el resultado. No reinicia la
@@ -253,12 +287,12 @@ class Modelo(QAbstractTableModel):
         return 0 if padre.isValid() else len(self._filas)
 
     def columnCount(self, padre=QModelIndex()):
-        return 0 if padre.isValid() else len(COLUMNAS)
+        return 0 if padre.isValid() else len(COLUMNAS) + self.con_vista
 
     def headerData(self, seccion, orientacion, rol=Qt.ItemDataRole.DisplayRole):
         if orientacion == Qt.Orientation.Horizontal:
             if rol == Qt.ItemDataRole.DisplayRole:
-                return COLUMNAS[seccion]
+                return "Vista previa" if seccion == VISTA else COLUMNAS[seccion]
             if rol == Qt.ItemDataRole.TextAlignmentRole:
                 return Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         return None
@@ -294,6 +328,12 @@ class _Delegado(QStyledItemDelegate):
 
     def paint(self, pintor, opcion, indice):
         super().paint(pintor, opcion, indice)
+        if indice.column() == VISTA:                    # centrado en su celda (17a)
+            dibujo = indice.model().previa(indice.row())
+            caja = QStyle.alignedRect(Qt.LayoutDirection.LeftToRight,
+                                      Qt.AlignmentFlag.AlignCenter,
+                                      dibujo.deviceIndependentSize().toSize(), opcion.rect)
+            pintor.drawPixmap(caja.topLeft(), dibujo)
         if indice.model().linea_de_grupo(indice.row()):
             pintor.save()
             pintor.setPen(QPen(QColor(tema.TEXT_PRIMARY), 1))
@@ -411,10 +451,17 @@ class Duplicados(QWidget):
         self.reproductor.cerrado.connect(lambda: self.abrir_reproductor(False))
         self.reproductor.ampliado.connect(self._ampliar_reproductor)
         self.reproductor.hide()
+        self.mosaico = Mosaico(self)
+        self.pila = QStackedWidget()
+        self.pila.addWidget(self.lista)
+        self.pila.addWidget(self.mosaico)
+        self.modelo.modelReset.connect(self._alturas)
+        self.modo = 0
+        self._altas = False             # hay filas con el alto de la vista previa
         self.derecha = QVBoxLayout()
         self.derecha.setSpacing(4)
         self.derecha.addWidget(self.busqueda)
-        self.derecha.addWidget(self.lista, 1)
+        self.derecha.addWidget(self.pila, 1)
         self.derecha.addWidget(self.reproductor)
         centro = QHBoxLayout()
         centro.setContentsMargins(4, 0, 4, 0)
@@ -452,6 +499,8 @@ class Duplicados(QWidget):
         self.laterales[1].clicked.connect(self.abrir_previsualizar)
         self.laterales[2].clicked.connect(self.abrir_reproductor)
         self.laterales[3].clicked.connect(self.abrir_busqueda)
+        guardado = datos.get("modo_de_lista")
+        self.fijar_modo(MODOS.index(guardado) if guardado in MODOS else 0, recordar=False)
         self.fijar(None)
 
     def fijar(self, resultado):
@@ -479,10 +528,8 @@ class Duplicados(QWidget):
             modo.setObjectName("modo")
             modo.setIcon(icono(nombre, tema.ICON_BLUE if i == 2 else tema.TEXT_SECONDARY, 20))
             modo.setCheckable(True)
-            modo.setChecked(i == 0)         # el unico modo que hay: no se puede soltar
-            modo.setEnabled(i == 0)
             modo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            modo.clicked.connect(lambda _=False, m=modo: m.setChecked(True))
+            modo.clicked.connect(lambda _=False, m=i: self.fijar_modo(m))
             self.modos.append(modo)
         self.vista = QPushButton("Vista")
         self.vista.setObjectName("desplegable")
@@ -523,9 +570,10 @@ class Duplicados(QWidget):
 
     def _menu_vista(self):
         menu = QMenu(self)
-        self.detalles = QAction("Vista de detalles", menu, checkable=True, checked=True)
-        self.detalles.toggled.connect(lambda _: self.detalles.setChecked(True))
-        self.miniaturas = QAction("Vista de miniaturas", menu, checkable=True, enabled=False)
+        self.detalles = QAction("Vista de detalles", menu, checkable=True)
+        self.detalles.triggered.connect(lambda: self.fijar_modo(0))
+        self.miniaturas = QAction("Vista de miniaturas", menu, checkable=True)
+        self.miniaturas.triggered.connect(lambda: self.fijar_modo(2))
         self.sombreado_filas = QAction("Sombreado alterno de filas", menu, checkable=True)
         self.sombreado_grupos = QAction("Sombreado alterno de grupos", menu, checkable=True)
         menu.addActions([self.detalles, self.miniaturas])
@@ -889,6 +937,38 @@ class Duplicados(QWidget):
             self.derecha.addWidget(self.reproductor)
         self.reproductor.como_ventana(flotante)
         self.reproductor.setVisible(visible)
+
+    # ---- modos de lista (REQ-012) ----
+
+    def fijar_modo(self, modo, recordar=True):
+        """0 detalles, 1 lista con vista previa, 2 miniaturas: uno solo y se recuerda.
+        Las marcas se conservan; al pasar a miniaturas se pierde la seleccion (20k)."""
+        for i, boton in enumerate(self.modos):
+            boton.setChecked(i == modo)
+        self.detalles.setChecked(modo == 0)            # la vista previa no va en el menu
+        self.miniaturas.setChecked(modo == 2)
+        if modo == 2 and self.modo != 2:
+            self.lista.clearSelection()
+        self.modo = modo
+        self.modelo.fijar_vista(modo == 1)
+        cabecera = self.lista.horizontalHeader()
+        if modo == 1:
+            cabecera.moveSection(cabecera.visualIndex(VISTA), NOMBRE)
+            cabecera.resizeSection(VISTA, tema.RESULT_PREVIEW_WIDTH)
+        self._alturas()
+        self.pila.setCurrentIndex(1 if modo == 2 else 0)
+        if recordar:
+            datos = ajustes.leer(self._carpeta)
+            datos["modo_de_lista"] = MODOS[modo]
+            ajustes.guardar(datos, self._carpeta)
+
+    def _alturas(self):
+        """Con vista previa, las filas de imagen son mas altas (17a)."""
+        if self.modelo.con_vista or self._altas:
+            for fila in range(self.modelo.rowCount()):
+                self.lista.setRowHeight(fila, self.modelo.alto(fila) if self.modelo.con_vista
+                                        else tema.GRID_ROW_HEIGHT)
+        self._altas = self.modelo.con_vista
 
     def _guardar_casillas(self, valores):
         datos = ajustes.leer(self._carpeta)

@@ -116,6 +116,7 @@ SIDE_ICON_BUTTON = 40
 LIST_MODE_BUTTON = 32
 ASSISTANT_PANEL_WIDTH = 468         # Asistente de Seleccion: leido de 13d
 RESULT_COLUMN_WIDTHS = (24, 225, 550, 150, 30, 150, 150, 150, 150, 150)
+RESULT_PREVIEW_WIDTH = 150          # columna "Vista previa" (17a)
 RADIUS_SECTION_HEADER = 4
 RADIUS_BUTTON = 3
 
@@ -306,6 +307,18 @@ Previsualizar #miniatura[actual="true"] {{ background: {STATE_ACTIVE}; }}
 Previsualizar #lienzoPrevia, Previsualizar #miniaturas {{ border: none; }}
 Previsualizar #etiquetas {{ border: none; border-left: 1px solid {BORDER_BUTTON}; }}
 #casillaPrevia {{ border: none; padding: 0; background: transparent; }}
+Mosaico #mosaico, Mosaico #interiorMosaico {{ border: none; background: {BACKGROUND_CONTENT}; }}
+Mosaico #bloque {{
+    background: {BACKGROUND_PANEL_MUTED}; border: none; border-top: 4px solid {BORDER_CONTROL};
+}}
+Mosaico #tituloBloque {{ font-size: {FONT_TAB_TITLE}px; }}
+Mosaico #ficha {{ background: transparent; border: 2px solid transparent; }}
+Mosaico #ficha[elegida="true"] {{ background: {STATE_ACTIVE}; border-color: {BRAND_DANGER}; }}
+Mosaico #tamanoFicha {{ font-family: "{FONT_MONOSPACE}"; }}
+Mosaico #nombreFicha {{ font-weight: bold; }}
+Mosaico #vacio {{ border: 1px solid {BORDER_CONTROL}; }}
+Mosaico #textoFicha {{ text-align: left; padding: 0 4px; border-color: {BORDER_BUTTON}; }}
+Mosaico #textoFicha:checked {{ background: {STATE_ACTIVE}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 

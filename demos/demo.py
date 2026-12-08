@@ -199,6 +199,22 @@ def reproductor(ventana):
     pagina.laterales[2].click()
 
 
+def vista_previa(ventana):
+    """Como 17a: la lista con la columna "Vista previa"."""
+    pagina = _muestra_f3(ventana)
+    pagina.modos[1].click()
+
+
+def miniaturas(ventana):
+    """Como 17b y 20n: el mosaico por grupos, con una ficha marcada y otra seleccionada."""
+    pagina = _muestra_f3(ventana)
+    pagina.modos[2].click()
+    fichas = pagina.mosaico.fichas
+    marcada = next(f for f in fichas if f.archivo.ruta.endswith("rojo.png"))
+    marcada.casilla.click()
+    pagina.seleccionar_archivo(fichas[1].archivo)
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -215,6 +231,8 @@ DEMOS = {
     21: ("busqueda", busqueda),
     22: ("previsualizar", previsualizar_),
     23: ("reproductor", reproductor),
+    24: ("lista-con-vista-previa", vista_previa),
+    25: ("miniaturas", miniaturas),
 }
 
 

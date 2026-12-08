@@ -137,7 +137,7 @@ def test_barra_de_estado_muestra_recuento_tamano_y_fecha_en_espanol(pagina):
 
 def test_los_sombreados_se_guardan_y_se_recuperan(pagina, tmp_path):
     assert not pagina.sombreado_filas.isChecked() and pagina.sombreado_grupos.isChecked()
-    assert pagina.detalles.isChecked() and not pagina.miniaturas.isEnabled()
+    assert pagina.detalles.isChecked() and not pagina.miniaturas.isChecked()    # REQ-012
     pagina.sombreado_filas.setChecked(True)
     pagina.sombreado_grupos.setChecked(False)
     assert ajustes.leer(tmp_path)["sombreado_filas"] is True
@@ -149,6 +149,6 @@ def test_los_sombreados_se_guardan_y_se_recuperan(pagina, tmp_path):
 
 def test_controles_de_reqs_posteriores_van_deshabilitados(pagina):
     assert pagina.asistente.isEnabled() and pagina.filtros.isEnabled()  # REQ-008, REQ-010
-    assert [m.isEnabled() for m in pagina.modos] == [True, False, False]
+    assert all(m.isEnabled() for m in pagina.modos)                    # REQ-012
     assert pagina.modos[0].isChecked()
     assert [boton.isEnabled() for boton in pagina.laterales] == [True] * 4 + [False]  # REQ-011
