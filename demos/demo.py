@@ -254,6 +254,13 @@ def renombrar(ventana):
     ventana.eliminar.subpestanas[2].click()
 
 
+def vincular(ventana):
+    """Como 10d, con la copia sin proteger marcada; no se vincula nada (los botones trabajan
+    sobre la carpeta temporal de la demo)."""
+    eliminar_archivo(ventana)
+    ventana.eliminar.subpestanas[3].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -276,6 +283,7 @@ DEMOS = {
     27: ("eliminar-archivo", eliminar_archivo),
     28: ("mover-copiar-archivos", mover_copiar),
     29: ("renombrar-archivos", renombrar),
+    30: ("vincular-archivos", vincular),
 }
 
 

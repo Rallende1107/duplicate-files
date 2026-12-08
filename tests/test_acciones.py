@@ -531,3 +531,137 @@ def test_renombrar_uno_nombre_invalido_no_cambia_nada(tmp_path):
     a.ruta = str(tmp_path / "nueva.png")
     assert acciones.renombrar_uno(a, "Nueva.png") == str(tmp_path / "Nueva.png")
     assert _nombres(tmp_path) == ["Nueva.png", "otra.png"]
+
+
+# ---- vincular (REQ-017) ----
+
+def _borrar_directo(ruta, papelera, shell):
+    os.remove(ruta)
+
+
+def _vincular(r, tipo=acciones.DURO, **kw):
+    archivos, conservados = acciones.preparar(r)
+    return acciones.vincular(r, archivos, tipo, _opciones(), conservados=conservados,
+                             borrar=kw.pop("borrar", _borrar_directo), **kw)
+
+
+def test_enlace_duro_sustituye_y_conserva_el_contenido(tmp_path):
+    r = _resultado(tmp_path)
+    pedidos = []
+
+    def doble(ruta, papelera, shell):
+        pedidos.append((os.path.basename(ruta), papelera, shell))
+        os.remove(ruta)
+
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.vincular(r, archivos, acciones.DURO, acciones.opciones_de_ajustes(None),
+                                borrar=doble)
+    assert len(informe.hechos) == 2 and not informe.saltados
+    assert pedidos == [("uno.txt.vinculando", True, True), ("dos.txt.vinculando", True, True)]
+    for nombre in ("uno", "dos"):
+        copia, original = tmp_path / "b" / (nombre + ".txt"), tmp_path / "a" / (nombre + ".txt")
+        assert copia.read_bytes() == original.read_bytes()
+        assert os.path.samefile(copia, original)
+    assert _nombres(tmp_path / "b") == ["dos.txt", "uno.txt"]
+
+
+def test_vincula_al_primero_no_marcado(tmp_path):
+    contenido = b"z" * 100
+    grupo = [_archivo(tmp_path / "x" / "f.txt", contenido, marcado=True),
+             _archivo(tmp_path / "y" / "f.txt", contenido),
+             _archivo(tmp_path / "z" / "f.txt", contenido)]
+    r = Resultado(grupos=[grupo])
+    lineas = []
+    informe = _vincular(r, registro=lineas.append)
+    assert informe.hechos == [grupo[0]]
+    assert os.path.samefile(tmp_path / "x" / "f.txt", tmp_path / "y" / "f.txt")
+    assert not os.path.samefile(tmp_path / "x" / "f.txt", tmp_path / "z" / "f.txt")
+    assert lineas[-1] == "1 archivo(s) sustituido(s) por enlaces"
+
+
+def test_grupo_sin_destino_adecuado_se_salta(tmp_path):
+    r = _resultado(tmp_path)
+    os.remove(r.grupos[0][0].ruta)              # el que se conserva ya no esta
+    informe = _vincular(r)
+    assert [os.path.basename(a.ruta) for a in informe.hechos] == ["dos.txt"]
+    assert informe.saltados == [(r.grupos[0][1].ruta, "sin archivo adecuado al que vincular")]
+    assert (tmp_path / "b" / "uno.txt").exists() and not informe.detenido
+
+
+def test_otro_volumen_no_admite_enlace_duro(tmp_path, monkeypatch):
+    r = _resultado(tmp_path)
+    monkeypatch.setattr(acciones, "_mismo_volumen", lambda a, b: False)
+    assert acciones.destino_de_vinculo(r.grupos[0][1], [r.grupos[0][0]], acciones.DURO) is None
+    assert acciones.destino_de_vinculo(r.grupos[0][1], [r.grupos[0][0]],
+                                       acciones.SIMBOLICO) == r.grupos[0][0].ruta
+    informe = _vincular(r)
+    assert not informe.hechos and len(informe.saltados) == 2
+
+
+def test_si_falla_el_vinculo_el_original_vuelve(tmp_path):
+    r = _resultado(tmp_path)
+
+    def falla(tipo, destino, vinculo):
+        raise OSError("sin permiso")
+
+    informe = _vincular(r, crear=falla)
+    assert not informe.hechos
+    assert [m for _, m in informe.saltados] == ["sin permiso", "sin permiso"]
+    assert _nombres(tmp_path / "b") == ["dos.txt", "uno.txt"]
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.vincular(r, archivos, acciones.DURO, _opciones(saltar=False),
+                                crear=falla, borrar=_borrar_directo)
+    assert informe.detenido == "sin permiso" and not informe.saltados
+    assert _nombres(tmp_path / "b") == ["dos.txt", "uno.txt"]
+
+
+def test_acceso_directo_conserva_la_extension_en_el_nombre(tmp_path):
+    a = _archivo(tmp_path / "a" / "foto.png", marcado=False)
+    b = _archivo(tmp_path / "b" / "foto.png", marcado=True)
+    r = Resultado(grupos=[[a, b]])
+    assert acciones.nombre_de_vinculo(b.ruta, acciones.ATAJO) == b.ruta + ".lnk"
+    informe = _vincular(r, acciones.ATAJO)
+    assert informe.hechos == [b]
+    assert _nombres(tmp_path / "b") == ["foto.png.lnk"]
+    assert (tmp_path / "a" / "foto.png").exists()
+
+
+def test_sin_permiso_de_enlace_simbolico_no_toca_nada(tmp_path):
+    r = _resultado(tmp_path)
+    lineas = []
+    informe = _vincular(r, acciones.SIMBOLICO, probar=lambda: False, registro=lineas.append)
+    assert informe.detenido == acciones.SIN_SIMBOLICOS and not informe.hechos
+    assert lineas == ["Error: %s" % acciones.SIN_SIMBOLICOS]
+    assert _nombres(tmp_path / "b") == ["dos.txt", "uno.txt"]
+
+
+def test_enlace_simbolico_apunta_al_conservado(tmp_path):
+    if not acciones.simbolicos_permitidos():
+        import pytest
+        pytest.skip("este Windows no deja crear enlaces simbólicos")
+    r = _resultado(tmp_path)
+    informe = _vincular(r, acciones.SIMBOLICO)
+    assert len(informe.hechos) == 2
+    assert os.path.islink(tmp_path / "b" / "uno.txt")
+    assert os.readlink(tmp_path / "b" / "uno.txt").endswith(os.path.join("a", "uno.txt"))
+
+
+def test_vinculados_salen_del_resultado(tmp_path):
+    """El nucleo no toca el resultado: devuelve lo hecho para que la lista lo quite."""
+    r = _resultado(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    informe = _vincular(r)
+    assert informe.hechos == archivos
+    assert sum(len(g) for g in r.grupos) == 4
+
+
+def test_vincular_protegido_y_cancelar(tmp_path):
+    r = _resultado(tmp_path)
+    r.grupos[0][1].protegido = True
+    control = Control()
+    informe = _vincular(r)
+    assert [os.path.basename(a.ruta) for a in informe.hechos] == ["dos.txt"]
+    r = _resultado(tmp_path / "otra")
+    control.cancelar()
+    informe = _vincular(r, control=control)
+    assert informe.cancelado and not informe.hechos
