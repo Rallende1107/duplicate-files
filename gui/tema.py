@@ -329,6 +329,7 @@ Eliminar #aviso {{ background: {BACKGROUND_CONTENT}; border: 1px solid {BRAND_DA
 Eliminar #negrita {{ font-weight: bold; }}
 Eliminar #mono {{ font-family: "{FONT_MONOSPACE}"; }}
 Eliminar #cursiva {{ font-style: italic; }}
+Eliminar #insigniaVerde {{ background: {STATE_SUCCESS_BADGE}; padding: 3px 4px; }}
 Eliminar #tituloBloque {{ font-size: {FONT_TAB_TITLE}px; }}
 Eliminar #nota {{
     font-style: italic; background: {BACKGROUND_PANEL_MUTED}; padding: 8px; margin: 0 8px;

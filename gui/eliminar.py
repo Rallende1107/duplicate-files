@@ -4,8 +4,8 @@ registro.
 
 Que se elimina, mueve, copia, renombra o vincula y como lo decide core.acciones; aqui se
 recogen las casillas, se pide confirmacion, se lanza el hilo y se pinta el registro.
-"Exportar" va visible y deshabilitada hasta su REQ (plan DC-10), igual que la ayuda y el
-archivo de eventos (REQ-030).
+"Exportar" (REQ-018) escribe la lista a CSV y un archivo por lotes. La ayuda y el archivo de
+eventos van deshabilitados hasta REQ-030, y el CSV de carpetas hasta REQ-019.
 """
 
 import ntpath
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
-from core import acciones, ajustes, analisis, formato, rutas
+from core import acciones, ajustes, analisis, exportar, formato, rutas
 from gui import tema
 from gui.componentes import Cabecera, icono, imagen
 from gui.duplicados import SIN_MARCAS, _propiedades, mensaje_de_marcas
@@ -158,7 +158,6 @@ class Eliminar(QWidget):
         for i, (texto, nombre_icono) in enumerate(SUBPESTANAS):
             boton = SubpestanaAccion(texto, nombre_icono)
             boton.setChecked(i == 0)
-            boton.setEnabled(i < 4)             # "Exportar", con su REQ (REQ-018)
             boton.clicked.connect(lambda _=False, i=i: self.subpaginas.setCurrentIndex(i))
             self.subpestanas.append(boton)
             columna.addWidget(boton)
@@ -211,6 +210,7 @@ class Eliminar(QWidget):
         self.subpaginas.addWidget(self._subpagina_traslado())
         self.subpaginas.addWidget(self._subpagina_renombrar())
         self.subpaginas.addWidget(self._subpagina_vincular())
+        self.subpaginas.addWidget(self._subpagina_exportar())
 
         self.cancelar = QPushButton(icono("x"), "Cancelar")
         self.cancelar.clicked.connect(self._cancelar)
@@ -436,6 +436,68 @@ class Eliminar(QWidget):
         caja.addStretch()
         return pagina
 
+    def _subpagina_exportar(self):
+        """"Exportar" como en 10e (REQ-018 CAMBIO-01): cuatro bloques con insignia verde."""
+        pagina = QFrame()
+        pagina.setObjectName("subpagina")
+        caja = QVBoxLayout(pagina)
+        caja.setContentsMargins(4, 4, 8, 4)
+        caja.setSpacing(0)
+        caja.addWidget(Cabecera("Exportar", "settings"))
+
+        def bloque(titulo, boton, insignia, *medio):
+            rotulo = QLabel(titulo)
+            rotulo.setObjectName("negrita")
+            insignia.setObjectName("insigniaVerde")
+            boton.setFixedHeight(tema.PRIMARY_BUTTON_HEIGHT - 2)
+            fila = QHBoxLayout()
+            fila.setSpacing(8)
+            fila.addWidget(boton)
+            fila.addWidget(insignia)
+            fila.addStretch()
+            columna = QVBoxLayout()
+            columna.setContentsMargins(8, 12, 0, 12)
+            columna.setSpacing(8)
+            columna.addWidget(rotulo)
+            for w in medio:
+                columna.addWidget(w)
+            columna.addLayout(fila)
+            return columna
+
+        self.exportar_marcados = QPushButton(icono("file-plus"), "Exportar")
+        self.exportar_marcados.clicked.connect(lambda: self.exportar_csv(True))
+        self.insignia_exportar_marcados = QLabel()
+        self.exportar_todos = QPushButton(icono("file-plus"), "Exportar")
+        self.exportar_todos.clicked.connect(lambda: self.exportar_csv(False))
+        self.insignia_exportar_todos = QLabel()
+        self.exportar_carpetas = QPushButton(icono("folder-plus"), "Exportar")
+        self.exportar_carpetas.setEnabled(False)        # su formato llega con REQ-019
+        self.insignia_exportar_carpetas = QLabel("0 Grupos de Carpetas")
+        self.plantilla = QLineEdit(exportar.plantilla_de_ajustes(
+            ajustes.leer(self._carpeta).get("exportar")))
+        self.plantilla.textChanged.connect(self._guardar_plantilla)
+        leyenda = QLabel("/file = Nombre de archivo\n/folder = Rutas de búsqueda")
+        leyenda.setObjectName("mono")
+        self.crear_lotes = QPushButton(icono("file-plus"),
+                                       "Crear un archivo por lotes con los archivos marcados")
+        self.crear_lotes.clicked.connect(self.exportar_lotes)
+        self.insignia_lotes = QLabel()
+        bloques = (
+            bloque("Exportar lista de archivos duplicados Marcados, al archivo CSV",
+                   self.exportar_marcados, self.insignia_exportar_marcados),
+            bloque("Exportar lista de archivos duplicados al archivo CSV",
+                   self.exportar_todos, self.insignia_exportar_todos),
+            bloque("Exportación de las carpetas duplicadas en un archivo CSV",
+                   self.exportar_carpetas, self.insignia_exportar_carpetas),
+            bloque("Crear un archivo por lotes con los archivos marcados",
+                   self.crear_lotes, self.insignia_lotes, self.plantilla, leyenda))
+        for i, b in enumerate(bloques):
+            if i:
+                caja.addWidget(_separador())
+            caja.addLayout(b)
+        caja.addStretch()
+        return pagina
+
     # ---- estado ----
 
     def fijar(self, resultado):
@@ -460,6 +522,13 @@ class Eliminar(QWidget):
             self.prefijo.text() or self.sufijo.text()))
         for boton in self.botones_vincular.values():
             boton.setEnabled(hay and not trabajando)
+        for insignia in (self.insignia_exportar_marcados, self.insignia_lotes):
+            insignia.setText(mensaje_de_marcas(r))
+        en_lista = len(exportar.archivos(r))
+        self.insignia_exportar_todos.setText("%d archivos" % en_lista)
+        self.exportar_marcados.setEnabled(hay)
+        self.exportar_todos.setEnabled(en_lista > 0)
+        self.crear_lotes.setEnabled(hay and bool(self.plantilla.text().strip()))
         for casilla in (*self.casillas.values(), *self.casillas_traslado.values(),
                         self.destino, self.subcarpetas, self.prefijo, self.sufijo,
                         self.proteccion_renombrar, self.proteccion_vincular):
@@ -643,6 +712,46 @@ class Eliminar(QWidget):
             return informe.detenido and "La operación se detuvo: %s" % informe.detenido
 
         self._lanzar(accion, al_acabar)
+
+    # ---- exportar (REQ-018) ----
+
+    def _guardar_plantilla(self):
+        datos = ajustes.leer(self._carpeta)
+        datos["exportar"] = {"plantilla": self.plantilla.text()}
+        ajustes.guardar(datos, self._carpeta)
+        self.actualizar()
+
+    def pedir_destino(self, titulo, filtro):
+        """Dialogo de guardar de Windows; "" si se cancela. Los tests la sustituyen."""
+        return QFileDialog.getSaveFileName(self, titulo, "", filtro)[0]
+
+    def exportar_csv(self, solo_marcados):
+        """Bloques 1 y 2 (CAMBIO-02): no toca los archivos, solo escribe el CSV."""
+        destino = self.pedir_destino("Exportar a CSV", "Archivo CSV (*.csv)")
+        if not destino:
+            return
+        filas = exportar.archivos(self.resultado, solo_marcados)
+        try:
+            exportar.a_csv(filas, destino)
+        except OSError as e:
+            self.avisar("No se pudo escribir %s: %s" % (destino, e.strerror or e))
+            return
+        self.registro.clear()
+        self.registro.appendPlainText("%d archivo(s) exportado(s) a %s" % (len(filas), destino))
+
+    def exportar_lotes(self):
+        """Bloque 4 (CAMBIO-03): el archivo por lotes se escribe, nunca se ejecuta."""
+        destino = self.pedir_destino("Crear un archivo por lotes", "Archivo por lotes (*.bat)")
+        if not destino:
+            return
+        marcados = exportar.archivos(self.resultado, True)
+        try:
+            exportar.a_lotes(marcados, self.plantilla.text(), destino)
+        except OSError as e:
+            self.avisar("No se pudo escribir %s: %s" % (destino, e.strerror or e))
+            return
+        self.registro.clear()
+        self.registro.appendPlainText("%d línea(s) escrita(s) en %s" % (len(marcados), destino))
 
     # ---- vincular (REQ-017) ----
 

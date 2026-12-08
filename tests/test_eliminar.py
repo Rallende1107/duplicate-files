@@ -74,7 +74,7 @@ def test_las_otras_subpestanas_van_deshabilitadas(pagina):
     assert pagina.subpestanas[1].isEnabled()            # REQ-015
     assert pagina.subpestanas[2].isEnabled()            # REQ-016
     assert pagina.subpestanas[3].isEnabled()            # REQ-017
-    assert not pagina.subpestanas[4].isEnabled()
+    assert pagina.subpestanas[4].isEnabled()            # REQ-018
     pagina.subpestanas[1].click()
     assert pagina.subpaginas.currentIndex() == 1
     pagina.subpestanas[2].click()
@@ -327,3 +327,48 @@ def test_sin_permiso_de_simbolicos_avisa_y_no_pregunta(pagina, tmp_path, monkeyp
     pagina.botones_vincular["simbolico"].click()
     assert avisos == [eliminar.acciones.SIN_SIMBOLICOS] and not preguntas
     assert sorted(os.listdir(tmp_path / "datos" / "b")) == ["dos.txt", "uno.txt"]
+
+# ---- Exportar (REQ-018) ----
+
+def test_exportar_insignias_con_recuento(pagina, tmp_path):
+    pagina.subpestanas[4].click()
+    assert pagina.subpaginas.currentIndex() == 4
+    assert pagina.insignia_exportar_marcados.text() == SIN
+    assert pagina.insignia_exportar_todos.text() == "0 archivos"
+    assert pagina.insignia_exportar_carpetas.text() == "0 Grupos de Carpetas"
+    assert not pagina.exportar_marcados.isEnabled() and not pagina.exportar_todos.isEnabled()
+    assert not pagina.exportar_carpetas.isEnabled()                 # REQ-019
+    pagina.fijar(_marcado(tmp_path))
+    assert pagina.insignia_exportar_marcados.text() == "2 Archivo(s) Marcado(s) (2,00 KB)"
+    assert pagina.insignia_lotes.text() == "2 Archivo(s) Marcado(s) (2,00 KB)"
+    assert pagina.insignia_exportar_todos.text() == "4 archivos"
+    assert pagina.exportar_marcados.isEnabled() and pagina.exportar_todos.isEnabled()
+
+
+def test_lotes_sin_plantilla_deshabilitado(tmp_path):
+    carpeta = tmp_path / "ajustes"
+    primera = Eliminar(carpeta)
+    assert primera.plantilla.text() == ""
+    primera.fijar(_marcado(tmp_path))
+    assert not primera.crear_lotes.isEnabled()
+    primera.plantilla.setText("del /file")
+    assert primera.crear_lotes.isEnabled()
+    assert ajustes.leer(carpeta)["exportar"] == {"plantilla": "del /file"}
+    assert Eliminar(carpeta).plantilla.text() == "del /file"
+
+
+def test_exportar_escribe_el_csv_y_el_lote(pagina, tmp_path):
+    r = _marcado(tmp_path)
+    pagina.fijar(r)
+    destinos = iter([str(tmp_path / "todos.csv"), "", str(tmp_path / "lote.bat")])
+    pagina.pedir_destino = lambda titulo, filtro: next(destinos)
+    pagina.exportar_todos.click()
+    assert (tmp_path / "todos.csv").read_text(encoding="utf-8-sig").count("\n") == 5
+    assert pagina.registro.toPlainText() == "4 archivo(s) exportado(s) a %s" % (
+        tmp_path / "todos.csv")
+    pagina.exportar_marcados.click()                    # cancelado: no escribe nada
+    pagina.plantilla.setText("echo /file")
+    pagina.crear_lotes.click()
+    assert (tmp_path / "lote.bat").read_text(encoding="oem").splitlines() == [
+        'echo "%s"' % g[1].ruta for g in r.grupos]
+    assert all(os.path.exists(a.ruta) for g in r.grupos for a in g)

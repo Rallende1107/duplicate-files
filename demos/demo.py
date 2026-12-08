@@ -261,6 +261,12 @@ def vincular(ventana):
     ventana.eliminar.subpestanas[3].click()
 
 
+def exportar(ventana):
+    """Como 10e, con la copia sin proteger marcada; no se exporta nada."""
+    eliminar_archivo(ventana)
+    ventana.eliminar.subpestanas[4].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -284,6 +290,7 @@ DEMOS = {
     28: ("mover-copiar-archivos", mover_copiar),
     29: ("renombrar-archivos", renombrar),
     30: ("vincular-archivos", vincular),
+    31: ("exportar", exportar),
 }
 
 
