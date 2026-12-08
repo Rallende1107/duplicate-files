@@ -247,6 +247,13 @@ def mover_copiar(ventana):
     pagina.comprobar.click()
 
 
+def renombrar(ventana):
+    """Como 10c, con la copia sin proteger marcada; no se renombra nada (el boton y F2 en la
+    lista trabajan sobre la carpeta temporal de la demo)."""
+    eliminar_archivo(ventana)
+    ventana.eliminar.subpestanas[2].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -268,6 +275,7 @@ DEMOS = {
     26: ("asistente-patron-y-ubicacion", patron_y_ubicacion),
     27: ("eliminar-archivo", eliminar_archivo),
     28: ("mover-copiar-archivos", mover_copiar),
+    29: ("renombrar-archivos", renombrar),
 }
 
 

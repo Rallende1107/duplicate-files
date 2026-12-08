@@ -425,3 +425,109 @@ def test_shell_mueve_y_copia(tmp_path):
     movido = tmp_path / "e" / "f.txt"
     acciones.trasladar_en_windows(str(origen), str(movido), mover=True, shell=True)
     assert not origen.exists() and movido.read_bytes() == b"datos"
+
+
+# ---- renombrar (REQ-016) ----
+
+def _nombres(carpeta):
+    return sorted(os.listdir(carpeta))
+
+
+def test_renombrado_por_defecto_de_10c():
+    assert acciones.renombrado_de_ajustes(None) == {"prefijo": "", "sufijo": "_DUPLICATE"}
+    assert acciones.renombrado_de_ajustes({"prefijo": "x_", "sufijo": 3}) == {
+        "prefijo": "x_", "sufijo": "_DUPLICATE"}
+
+
+def test_prefijo_y_sufijo(tmp_path):
+    r = _resultado(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    lineas = []
+    informe = acciones.renombrar(archivos, "old_", "_DUP", True, lineas.append)
+    assert _nombres(tmp_path / "b") == ["old_dos_DUP.txt", "old_uno_DUP.txt"]
+    assert _nombres(tmp_path / "a") == ["dos.txt", "uno.txt"]
+    assert [n for _, n in informe.renombrados] == [
+        str(tmp_path / "b" / "old_uno_DUP.txt"), str(tmp_path / "b" / "old_dos_DUP.txt")]
+    assert r.grupos[0][1].ruta == str(tmp_path / "b" / "uno.txt")     # lo cambia la interfaz
+    assert lineas[-1] == "2 archivo(s) renombrado(s)"
+
+
+def test_sufijo_antes_de_la_extension(tmp_path):
+    a = _archivo(tmp_path / "foto.png", marcado=True)
+    assert acciones.nombre_nuevo(a, "", "_DUPLICATE") == "foto_DUPLICATE.png"
+    assert acciones.nombre_nuevo(_archivo(tmp_path / "sin"), "", "_D") == "sin_D"
+    assert acciones.nombre_nuevo(_archivo(tmp_path / "a.tar.gz"), "", "_D") == "a.tar_D.gz"
+
+
+def test_comodines_de_grupo_y_hash(tmp_path):
+    r = _resultado(tmp_path)
+    r.grupos[1][1].hash = "abc123"
+    archivos, _ = acciones.preparar(r)
+    acciones.renombrar(archivos, "g/g_", "_/h", True)
+    assert _nombres(tmp_path / "b") == ["g1_uno_.txt", "g2_dos_abc123.txt"]
+
+
+def test_hash_vacio_si_el_metodo_no_lo_da(tmp_path):
+    r = _resultado(tmp_path)            # sin hash, como Byte-to-Byte
+    archivos, _ = acciones.preparar(r)
+    lineas = []
+    acciones.renombrar(archivos[:1], "", "_/h", True, lineas.append)
+    assert (tmp_path / "b" / "uno_.txt").exists()
+    assert lineas[0].startswith("Sin hash para /h")
+
+
+def test_nombre_existente_es_problema(tmp_path):
+    r = _resultado(tmp_path)
+    (tmp_path / "b" / "uno_D.txt").write_bytes(b"otro")
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.renombrar(archivos, "", "_D", True)
+    assert informe.saltados == [(str(tmp_path / "b" / "uno.txt"),
+                                 "ya existe un archivo con ese nombre")]
+    assert (tmp_path / "b" / "uno_D.txt").read_bytes() == b"otro"     # nunca se sobrescribe
+    assert _nombres(tmp_path / "b") == ["dos_D.txt", "uno.txt", "uno_D.txt"]
+    informe = acciones.renombrar(archivos[:1], "", "_D", False)        # sin saltar, se detiene
+    assert informe.detenido == "ya existe un archivo con ese nombre" and not informe.renombrados
+
+
+def test_protegido_no_se_renombra(tmp_path):
+    r = _resultado(tmp_path)
+    r.grupos[0][1].protegido = True
+    for a in r.grupos[1]:
+        a.marcado = True
+    archivos, conservados = acciones.preparar(r)
+    lineas = []
+    acciones.renombrar(archivos, "", "_D", True, lineas.append, conservados=conservados)
+    assert _nombres(tmp_path / "b") == ["dos_D.txt", "uno.txt"]
+    assert _nombres(tmp_path / "a") == ["dos.txt", "uno.txt"]          # Proteccion: el primero
+    assert lineas[0] == "Conservado por Protección: %s" % r.grupos[1][0].ruta
+
+
+def test_renombrar_se_cancela_entre_archivos(tmp_path):
+    r = _resultado(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    control = Control()
+    control.cancelar()
+    informe = acciones.renombrar(archivos, "", "_D", True, control=control)
+    assert informe.cancelado and not informe.renombrados
+    assert _nombres(tmp_path / "b") == ["dos.txt", "uno.txt"]
+
+
+def test_renombrar_uno_nombre_invalido_no_cambia_nada(tmp_path):
+    a = _archivo(tmp_path / "foto.png", protegido=True)
+    _archivo(tmp_path / "otra.png")
+    for nombre, motivo in (("", "nombre vacío"), ("  ", "nombre vacío"),
+                           ("a?b.png", "el nombre tiene caracteres no válidos"),
+                           ("sub\\x.png", "el nombre tiene caracteres no válidos"),
+                           ("otra.png", "ya existe un archivo con ese nombre"),
+                           ("OTRA.png", "ya existe un archivo con ese nombre")):
+        try:
+            acciones.renombrar_uno(a, nombre)
+            assert False, nombre
+        except OSError as e:
+            assert e.args[0] == motivo
+    assert _nombres(tmp_path) == ["foto.png", "otra.png"]
+    # un protegido si se renombra desde aqui; y se puede cambiar solo mayusculas
+    assert acciones.renombrar_uno(a, "nueva.png") == str(tmp_path / "nueva.png")
+    a.ruta = str(tmp_path / "nueva.png")
+    assert acciones.renombrar_uno(a, "Nueva.png") == str(tmp_path / "Nueva.png")
+    assert _nombres(tmp_path) == ["Nueva.png", "otra.png"]

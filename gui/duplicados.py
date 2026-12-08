@@ -20,12 +20,13 @@ import time
 from PySide6.QtCore import (QAbstractTableModel, QFileInfo, QItemSelectionModel, QModelIndex,
                             QSize, Qt, Signal)
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QFileIconProvider, QFrame, QHBoxLayout,
-                               QHeaderView, QLabel, QMenu, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileIconProvider,
+                               QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+                               QMessageBox, QPushButton,
                                QStackedWidget, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout,
                                QWidget)
 
-from core import ajustes, formato, rutas, seleccion
+from core import acciones, ajustes, formato, rutas, seleccion
 from core.filtros import Filtros, visibles, vista
 from gui import filtros as menu_filtros
 from gui import menu_fila, tema
@@ -232,6 +233,11 @@ class Modelo(QAbstractTableModel):
             self.dataChanged.emit(self.index(0, 0),
                                   self.index(len(self._filas) - 1, len(COLUMNAS) - 1))
 
+    def nombres_cambiados(self):
+        """Se renombraron archivos (REQ-016): repinta sin reiniciar la lista."""
+        self._previas.clear()
+        self._repintar()
+
     def marcas_cambiadas(self):
         """Las marcas cambiaron fuera del modelo (el Asistente)."""
         self._repintar()
@@ -436,7 +442,7 @@ class Duplicados(QWidget):
         self.lista.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lista.customContextMenuRequested.connect(self._al_pedir_menu)
         self.lista.doubleClicked.connect(lambda i: i.column() != CASILLA and self.abrir())
-        self.atajos = {}                # Supr, F2 y Ctrl+H llegan con su REQ (D-04)
+        self.atajos = {}                # Supr y Ctrl+H llegan con su REQ (D-04)
         for teclas, hacer in (
                 ("Return", self.abrir), ("Enter", self.abrir),
                 ("Ctrl+Return", self._con_una(self.mostrar_carpeta)),
@@ -445,7 +451,8 @@ class Duplicados(QWidget):
                 ("Ctrl+Shift+Del", self._con_una(self.quitar_arbol)),
                 ("F6", lambda: self.copiar("todo")), ("Ctrl+F6", lambda: self.copiar("ruta")),
                 ("Shift+F6", lambda: self.copiar("nombre")), ("F5", self.actualizar_lista),
-                ("Ctrl+P", self.propiedades), ("F4", lambda: self.abrir_previsualizar(True))):
+                ("Ctrl+P", self.propiedades), ("F4", lambda: self.abrir_previsualizar(True)),
+                ("F2", self._con_una(self.renombrar_uno))):
             atajo = QShortcut(QKeySequence(teclas), self.lista)
             atajo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             atajo.activated.connect(hacer)
@@ -459,6 +466,9 @@ class Duplicados(QWidget):
         self.reproductor.ampliado.connect(self._ampliar_reproductor)
         self.reproductor.hide()
         self.mosaico = Mosaico(self)
+        f2 = QShortcut(QKeySequence("F2"), self.mosaico)       # tambien en miniaturas (REQ-016)
+        f2.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        f2.activated.connect(self._con_una(self.renombrar_uno))
         self.pila = QStackedWidget()
         self.pila.addWidget(self.lista)
         self.pila.addWidget(self.mosaico)
@@ -760,6 +770,49 @@ class Duplicados(QWidget):
         if carpeta:
             self.quitar([a for g in self.modelo.resultado.grupos for a in g
                           if rutas.dentro(a.ruta, carpeta)])
+
+    # ---- renombrar (REQ-016) ----
+
+    def pedir_nombre(self, nombre):
+        """Dialogo "Renombrar archivo" (D-03); el nombre nuevo o None. Los tests la sustituyen."""
+        dialogo = QDialog(self)
+        dialogo.setWindowTitle("Renombrar archivo")
+        campo = QLineEdit(nombre)
+        campo.setMinimumWidth(360)
+        campo.setSelection(0, len(ntpath.splitext(nombre)[0]))
+        botones = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        botones.button(QDialogButtonBox.StandardButton.Ok).setText("Aceptar")
+        botones.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        botones.accepted.connect(dialogo.accept)
+        botones.rejected.connect(dialogo.reject)
+        caja = QVBoxLayout(dialogo)
+        caja.addWidget(campo)
+        caja.addWidget(botones)
+        return campo.text() if dialogo.exec() else None
+
+    def renombrar_uno(self):
+        """"Renombrar Archivo" (F2): solo con una fila; pasa por core.acciones."""
+        a = self.actual()
+        if a is None:
+            return
+        nombre = self.pedir_nombre(ntpath.basename(a.ruta))
+        if nombre is None or nombre == ntpath.basename(a.ruta):
+            return
+        try:
+            nueva = acciones.renombrar_uno(a, nombre)
+        except OSError as e:
+            self._avisar("No se pudo renombrar %s: %s" % (a.ruta, e.strerror or e.args[0]))
+            return
+        self.renombrados([(a, nueva)])
+
+    def renombrados(self, cambios):
+        """Los archivos tienen otro nombre en disco: la lista lo refleja; marcas igual."""
+        for a, nueva in cambios:
+            a.ruta = nueva
+        self.modelo.nombres_cambiados()
+        self.mosaico._cambio_la_lista()
+        self._al_seleccionar()
 
     def actualizar_lista(self):
         """Quita las filas de los archivos que ya no estan en el disco; no analiza."""

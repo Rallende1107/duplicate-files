@@ -1,4 +1,5 @@
-"""Acciones sobre los archivos marcados: el unico punto que borra, mueve o copia en disco.
+"""Acciones sobre los archivos marcados: el unico punto que borra, mueve, copia o renombra
+en disco.
 
 Que se elimina lo decide `preparar` (protegidos fuera; con "Proteccion", nunca un grupo
 entero, REQ-014 D-02). `eliminar` y `trasladar` corren en un hilo de trabajo: no tocan el
@@ -66,6 +67,7 @@ def preparar(resultado, proteccion=True):
 class Informe:
     eliminados: list = field(default_factory=list)     # Archivo
     hechos: list = field(default_factory=list)         # Archivo movido o copiado (REQ-015)
+    renombrados: list = field(default_factory=list)    # (Archivo, ruta nueva) (REQ-016)
     saltados: list = field(default_factory=list)       # (ruta, motivo)
     carpetas: list = field(default_factory=list)       # carpetas vacias eliminadas
     detenido: str = ""      # motivo del fallo duro; vacio si no hubo
@@ -257,6 +259,95 @@ def trasladar(archivos, destino, opciones, mover, raices=(), registro=None, cont
     registro("%d archivo(s) %s (%s)" % (len(informe.hechos), hechos,
                                         formato.tamano(sum(a.tamano for a in informe.hechos))))
     return informe
+
+
+# ---- renombrar (REQ-016) ----
+
+_NO_VALIDOS = set('<>:"/\\|?*') | {chr(i) for i in range(32)}
+
+
+def renombrado_de_ajustes(valor):
+    """"renombrar" de ajustes.json; lo que falta o no se entiende vale lo de 10c."""
+    valor = valor if isinstance(valor, dict) else {}
+    return {"prefijo": valor["prefijo"] if isinstance(valor.get("prefijo"), str) else "",
+            "sufijo": valor["sufijo"] if isinstance(valor.get("sufijo"), str) else "_DUPLICATE"}
+
+
+def nombre_nuevo(archivo, prefijo, sufijo):
+    """prefijo + nombre sin extension + sufijo + extension (D-02); /g grupo, /h hash."""
+    def comodines(texto):
+        return texto.replace("/g", str(archivo.grupo)).replace("/h", archivo.hash)
+    base, extension = ntpath.splitext(ntpath.basename(archivo.ruta))
+    return comodines(prefijo) + base + comodines(sufijo) + extension
+
+
+def _problema_de_nombre(ruta, nombre):
+    """Motivo por el que `ruta` no puede llamarse `nombre`, o ""."""
+    if not nombre.strip(" ."):
+        return "nombre vacío"
+    if any(c in _NO_VALIDOS for c in nombre) or nombre.endswith((" ", ".")):
+        return "el nombre tiene caracteres no válidos"
+    nueva = ntpath.join(ntpath.dirname(ruta), nombre)
+    if _clave(nueva) != _clave(ruta) and os.path.lexists(nueva):
+        return "ya existe un archivo con ese nombre"
+    return ""
+
+
+def renombrar(archivos, prefijo, sufijo, saltar, registro=None, control=None, conservados=()):
+    """Renombra `archivos` (de `preparar`) en su carpeta; devuelve el Informe.
+
+    Lo hecho va en `informe.renombrados` como (archivo, ruta nueva): el archivo no se toca
+    aqui, lo actualiza la interfaz. Un nombre que ya existe es problematico y nunca se
+    sobrescribe (D-01); `saltar` es "Saltar archivos problematicos" de "Eliminar archivos".
+    """
+    registro = registro or (lambda texto: None)
+    informe = Informe()
+    for a in conservados:
+        registro("Conservado por Protección: %s" % a.ruta)
+    for a in archivos:
+        if control is not None and control.cancelado:
+            informe.cancelado = True
+            registro("Cancelado por el usuario.")
+            break
+        nombre = nombre_nuevo(a, prefijo, sufijo)
+        nueva = ntpath.join(ntpath.dirname(a.ruta), nombre)
+        if not a.hash and "/h" in prefijo + sufijo:
+            registro("Sin hash para /h (el método de comparación no lo da): %s" % a.ruta)
+        try:
+            _sin_cambios(a)
+            motivo = ("el nombre no cambia" if _clave(nueva) == _clave(a.ruta)
+                      else _problema_de_nombre(a.ruta, nombre))
+            if motivo:
+                raise OSError(motivo)
+            os.rename(a.ruta, nueva)        # en Windows nunca sobrescribe
+        except OSError as e:
+            motivo = _motivo(e)
+            if not saltar:
+                informe.detenido = motivo
+                registro("Error: %s (%s). Operación detenida." % (a.ruta, motivo))
+                break
+            informe.saltados.append((a.ruta, motivo))
+            registro("Saltado: %s (%s)" % (a.ruta, motivo))
+            continue
+        informe.renombrados.append((a, nueva))
+        registro("Renombrado: %s a %s" % (a.ruta, nombre))
+    registro("%d archivo(s) renombrado(s)" % len(informe.renombrados))
+    return informe
+
+
+def renombrar_uno(archivo, nombre):
+    """F2 (CAMBIO-02): renombra ese archivo, protegido o no; devuelve la ruta nueva.
+
+    Nombre vacio, con caracteres no validos o que ya existe: OSError con el motivo y no se
+    toca nada.
+    """
+    motivo = _problema_de_nombre(archivo.ruta, nombre)
+    if motivo:
+        raise OSError(motivo)
+    nueva = ntpath.join(ntpath.dirname(archivo.ruta), nombre)
+    if nueva != archivo.ruta:
+        os.rename(archivo.ruta, nueva)
+    return nueva
 
 
 def _sin_cambios(a):

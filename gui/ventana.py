@@ -159,6 +159,7 @@ class Ventana(QMainWindow):
         self.duplicados.lista_cambiada.connect(self._al_cambiar_la_lista)
         self.eliminar = Eliminar(carpeta_ajustes)
         self.eliminar.eliminados.connect(self.duplicados.quitar)
+        self.eliminar.renombrados.connect(self.duplicados.renombrados)
         self.duplicados.modelo.marcas.connect(self.eliminar.actualizar)
         paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion,
                    "analizar": self.buscando, "archivos": self.duplicados,
