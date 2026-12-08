@@ -1,17 +1,20 @@
-"""Pagina Eliminar archivo (REQ-014): subpestana "Eliminar archivos" y registro.
+"""Pagina Eliminar archivo: subpestanas "Eliminar archivos" (REQ-014) y "Mover/Copiar
+archivos" (REQ-015), y el registro.
 
-Que se elimina y como lo decide core.acciones; aqui se recogen las casillas, se pide
-confirmacion, se lanza el hilo y se pinta el registro. Las otras cuatro subpestanas van
+Que se elimina, mueve o copia y como lo decide core.acciones; aqui se recogen las casillas,
+se pide confirmacion, se lanza el hilo y se pinta el registro. Las otras tres subpestanas van
 visibles y deshabilitadas hasta su REQ (plan DC-10), igual que la ayuda y el archivo de
 eventos (REQ-030).
 """
 
+import ntpath
 import subprocess
 from collections import defaultdict
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel,
-                               QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from core import acciones, ajustes, analisis, formato, rutas
 from gui import tema
@@ -28,6 +31,16 @@ SUBPESTANAS = (("Eliminar archivos", "trash"), ("Mover/Copiar archivos", "files"
                ("Renombrar archivos", "file-pen"), ("Vincular archivos", "link"),
                ("Exportar", "file-check"))
 PAPELERA = "::{645FF040-5081-101B-9F08-00AA002F954E}"      # la Papelera de reciclaje
+# "Mover/Copiar archivos" (10b)
+CASILLAS_TRASLADO = (("sobrescribir", "Sobrescribir archivos existentes"),
+                     ("shell", "A través del shell de Windows"),
+                     ("saltar", "Saltar archivos problemáticos"),
+                     ("carpetas_vacias", "Eliminar carpetas vacías"),
+                     ("proteccion", "Protección"))
+SUBCARPETAS = ((acciones.PLANO,
+                "No crear subcarpetas: mover o copiar todos los archivos a la misma carpeta"),
+               (acciones.ESTRUCTURA,       # supuesto (REQ-015 D-01)
+                "Recrear la estructura de carpetas desde la ruta de búsqueda"))
 
 
 def textos_de_confirmacion(n, bytes_, papelera):
@@ -35,6 +48,12 @@ def textos_de_confirmacion(n, bytes_, papelera):
     return ("¿Eliminar %d archivo(s) (%s)?" % (n, formato.tamano(bytes_)),
             "Se enviarán a la Papelera de reciclaje." if papelera
             else "Se eliminarán de forma permanente.")
+
+
+def pregunta_de_traslado(mover, n, bytes_, destino):
+    """Pregunta del dialogo de mover o copiar (REQ-015 CAMBIO-04)."""
+    return "¿%s %d archivo(s) (%s) a %s?" % ("Mover" if mover else "Copiar", n,
+                                             formato.tamano(bytes_), destino)
 
 
 def por_unidad(resultado):
@@ -61,21 +80,27 @@ class SubpestanaAccion(QPushButton):
         self.setFixedSize(tema.SIDE_TAB_WIDTH + 8, tema.SIDE_TAB_HEIGHT + 4)
 
 
+def _separador():
+    linea = QFrame()
+    linea.setObjectName("separador")
+    linea.setFixedHeight(1)
+    return linea
+
+
 class _Trabajo(QThread):
+    """Corre `accion(registro)` de core.acciones y entrega su Informe."""
     linea = Signal(str)
     terminado = Signal(object)
 
-    def __init__(self, archivos, conservados, opciones, raices, control):
+    def __init__(self, accion):
         super().__init__()
-        self._datos = archivos, conservados, opciones, raices, control
+        self._accion = accion
 
     def run(self):
-        archivos, conservados, opciones, raices, control = self._datos
         informe = None
         try:
-            informe = acciones.eliminar(archivos, opciones, raices, self.linea.emit, control,
-                                        conservados)
-        finally:        # pase lo que pase, la pagina sale del estado "eliminando"
+            informe = self._accion(self.linea.emit)
+        finally:        # pase lo que pase, la pagina sale del estado "trabajando"
             self.terminado.emit(informe)
 
 
@@ -88,6 +113,7 @@ class Eliminar(QWidget):
         self.resultado = None
         self._hilo = None
         self._control = None
+        self._al_acabar = None          # recibe el Informe; devuelve el aviso de fallo duro
 
         cabecera = Cabecera("Eliminar archivo", "trash", tema.BRAND_DANGER,
                             tema.PAGE_HEADER_HEIGHT, ayuda=True)
@@ -112,13 +138,15 @@ class Eliminar(QWidget):
         self._fila_aviso.setContentsMargins(12, 4, 12, 4)
         self._fila_aviso.setSpacing(8)
 
+        self.subpaginas = QStackedWidget()
         columna = QVBoxLayout()
         columna.setSpacing(tema.SIDE_TAB_GAP)
         self.subpestanas = []
         for i, (texto, nombre_icono) in enumerate(SUBPESTANAS):
             boton = SubpestanaAccion(texto, nombre_icono)
             boton.setChecked(i == 0)
-            boton.setEnabled(i == 0)            # las demas, con su REQ (REQ-015 a REQ-018)
+            boton.setEnabled(i < 2)             # las demas, con su REQ (REQ-016 a REQ-018)
+            boton.clicked.connect(lambda _=False, i=i: self.subpaginas.setCurrentIndex(i))
             self.subpestanas.append(boton)
             columna.addWidget(boton)
         columna.addStretch()
@@ -145,9 +173,6 @@ class Eliminar(QWidget):
         accion.addWidget(self.boton)
         accion.addWidget(self.insignia)
         accion.addStretch()
-        separador = QFrame()
-        separador.setObjectName("separador")
-        separador.setFixedHeight(1)
         ver = QPushButton(icono("trash", tema.ICON_GREEN), "Ver Papelera de Reciclaje")
         ver.clicked.connect(ver_papelera)
         ver_opciones = QPushButton(icono("settings"), "Ver Papelera de Reciclaje : Opciones")
@@ -166,9 +191,11 @@ class Eliminar(QWidget):
         caja.addWidget(Cabecera("Eliminar archivos", "trash"))
         caja.addLayout(opciones)
         caja.addLayout(accion)
-        caja.addWidget(separador)
+        caja.addWidget(_separador())
         caja.addLayout(papelera)
         caja.addStretch()
+        self.subpaginas.addWidget(centro)
+        self.subpaginas.addWidget(self._subpagina_traslado())
 
         self.cancelar = QPushButton(icono("x"), "Cancelar")
         self.cancelar.clicked.connect(self._cancelar)
@@ -198,7 +225,7 @@ class Eliminar(QWidget):
         cuerpo = QHBoxLayout()
         cuerpo.setSpacing(8)
         cuerpo.addLayout(columna)
-        cuerpo.addWidget(centro, 1)
+        cuerpo.addWidget(self.subpaginas, 1)
         cuerpo.addWidget(derecha, 1)
         marco = QFrame()
         marco.setObjectName("marcoEliminar")
@@ -219,6 +246,79 @@ class Eliminar(QWidget):
         pagina.addLayout(abajo, 1)
         self.fijar(None)
 
+    def _subpagina_traslado(self):
+        """"Mover/Copiar archivos" como en 10b (REQ-015 CAMBIO-01)."""
+        guardado = acciones.traslado_de_ajustes(ajustes.leer(self._carpeta).get("mover_copiar"))
+        self.destino = QLineEdit(guardado["destino"])
+        self.destino.textChanged.connect(self._guardar_traslado)
+        elegir = QPushButton("Seleccionar carpeta...")
+        elegir.clicked.connect(self.elegir_destino)
+        fila_destino = QHBoxLayout()
+        fila_destino.setSpacing(8)
+        fila_destino.addWidget(self.destino, 1)
+        fila_destino.addWidget(elegir)
+        self.subcarpetas = QComboBox()
+        for clave, texto in SUBCARPETAS:
+            self.subcarpetas.addItem(texto, clave)
+        self.subcarpetas.setCurrentIndex(self.subcarpetas.findData(guardado["subcarpetas"]))
+        self.subcarpetas.currentIndexChanged.connect(self._guardar_traslado)
+        arriba = QVBoxLayout()
+        arriba.setContentsMargins(8, 8, 0, 8)
+        arriba.setSpacing(6)
+        arriba.addWidget(QLabel("Mover / Copiar a la carpeta"))
+        arriba.addLayout(fila_destino)
+        arriba.addWidget(self.subcarpetas, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.casillas_traslado = {}
+        opciones = QVBoxLayout()
+        opciones.setContentsMargins(8, 8, 0, 8)
+        opciones.setSpacing(6)
+        for clave, texto in CASILLAS_TRASLADO:
+            casilla = QCheckBox(texto)
+            casilla.setChecked(guardado[clave])
+            casilla.toggled.connect(self._guardar_traslado)
+            self.casillas_traslado[clave] = casilla
+            opciones.addWidget(casilla)
+
+        self.comprobar = QPushButton(icono("file-search"), "Comprobar primero si hay problemas")
+        self.comprobar.clicked.connect(self.comprobar_primero)
+        self.mover = QPushButton(icono("circle-arrow-right"), "Mover archivos")
+        self.mover.clicked.connect(lambda: self.trasladar(True))
+        self.copiar = QPushButton(icono("files"), "Copiar archivos")
+        self.copiar.clicked.connect(lambda: self.trasladar(False))
+        for boton in (self.comprobar, self.mover, self.copiar):
+            boton.setFixedHeight(tema.PRIMARY_BUTTON_HEIGHT - 2)
+        self.insignia_traslado = QLabel()
+        self.insignia_traslado.setObjectName("insigniaRoja")
+        fila_comprobar = QHBoxLayout()
+        fila_comprobar.addWidget(self.comprobar)
+        fila_comprobar.addStretch()
+        fila_botones = QHBoxLayout()
+        fila_botones.setSpacing(16)
+        for w in (self.mover, self.copiar):
+            fila_botones.addWidget(w)
+        fila_botones.addWidget(self.insignia_traslado)
+        fila_botones.addStretch()
+        botones = QVBoxLayout()
+        botones.setContentsMargins(8, 16, 0, 8)
+        botones.setSpacing(16)
+        botones.addLayout(fila_comprobar)
+        botones.addLayout(fila_botones)
+
+        pagina = QFrame()
+        pagina.setObjectName("subpagina")
+        caja = QVBoxLayout(pagina)
+        caja.setContentsMargins(4, 4, 8, 4)
+        caja.setSpacing(0)
+        caja.addWidget(Cabecera("Mover/Copiar archivos", "files"))
+        caja.addLayout(arriba)
+        caja.addWidget(_separador())
+        caja.addLayout(opciones)
+        caja.addWidget(_separador())
+        caja.addLayout(botones)
+        caja.addStretch()
+        return pagina
+
     # ---- estado ----
 
     def fijar(self, resultado):
@@ -231,10 +331,15 @@ class Eliminar(QWidget):
         hay = r is not None and r.marcados > 0
         self.estado.setText("%d Archivo(s) Marcado(s)" % r.marcados if hay else SIN_MARCAS)
         self.insignia.setText(mensaje_de_marcas(r))
+        self.insignia_traslado.setText(mensaje_de_marcas(r))
         self._pintar_aviso(r if hay else None)
         trabajando = self._hilo is not None
         self.boton.setEnabled(hay and not trabajando)
-        for casilla in self.casillas.values():
+        con_destino = hay and not trabajando and bool(self.carpeta_destino())
+        for boton in (self.comprobar, self.mover, self.copiar):
+            boton.setEnabled(con_destino)
+        for casilla in (*self.casillas.values(), *self.casillas_traslado.values(),
+                        self.destino, self.subcarpetas):
             casilla.setEnabled(not trabajando)
         self.cancelar.setEnabled(trabajando)
 
@@ -268,6 +373,43 @@ class Eliminar(QWidget):
         datos["eliminar"] = self.opciones()
         ajustes.guardar(datos, self._carpeta)
 
+    def carpeta_destino(self):
+        texto = self.destino.text().strip()
+        return ntpath.normpath(texto) if texto else ""
+
+    def opciones_traslado(self):
+        opciones = {clave: c.isChecked() for clave, c in self.casillas_traslado.items()}
+        opciones["destino"] = self.carpeta_destino()
+        opciones["subcarpetas"] = self.subcarpetas.currentData()
+        return opciones
+
+    def _guardar_traslado(self):
+        datos = ajustes.leer(self._carpeta)
+        datos["mover_copiar"] = self.opciones_traslado()
+        ajustes.guardar(datos, self._carpeta)
+        self.actualizar()
+
+    def elegir_destino(self):
+        """Dialogo de carpeta de Windows."""
+        carpeta = QFileDialog.getExistingDirectory(self, "Mover / Copiar a la carpeta",
+                                                   self.carpeta_destino())
+        if carpeta:
+            self.destino.setText(ntpath.normpath(carpeta))
+
+    def _raices(self):
+        return [r.ruta for r in rutas.de_ajustes(ajustes.leer(self._carpeta).get("rutas"))]
+
+    def _lanzar(self, accion, al_acabar):
+        """Corre `accion(registro)` en un hilo; `al_acabar(informe)` lo recibe al final."""
+        self.registro.clear()
+        self._control = analisis.Control()
+        self._al_acabar = al_acabar
+        self._hilo = _Trabajo(accion)
+        self._hilo.linea.connect(self.registro.appendPlainText)
+        self._hilo.terminado.connect(self._al_terminar)
+        self.actualizar()
+        self._hilo.start()
+
     # ---- eliminar ----
 
     def confirmar(self, n, bytes_, papelera):
@@ -288,14 +430,65 @@ class Eliminar(QWidget):
         if not self.confirmar(len(archivos), sum(a.tamano for a in archivos),
                               opciones["papelera"]):
             return
-        raices = [r.ruta for r in rutas.de_ajustes(ajustes.leer(self._carpeta).get("rutas"))]
+        raices = self._raices()
+
+        def accion(registro):
+            return acciones.eliminar(archivos, opciones, raices, registro, self._control,
+                                     conservados)
+
+        def al_acabar(informe):
+            if informe.eliminados:
+                self.eliminados.emit(informe.eliminados)
+            return informe.detenido and (
+                "La operación se detuvo: %s\n\nLo eliminado hasta ese momento ya no está en "
+                "la lista." % informe.detenido)
+
+        self._lanzar(accion, al_acabar)
+
+    # ---- mover y copiar (REQ-015) ----
+
+    def comprobar_primero(self):
+        """No toca nada: escribe en el registro lo que fallaria (CAMBIO-03)."""
         self.registro.clear()
-        self._control = analisis.Control()
-        self._hilo = _Trabajo(archivos, conservados, opciones, raices, self._control)
-        self._hilo.linea.connect(self.registro.appendPlainText)
-        self._hilo.terminado.connect(self._al_terminar)
-        self.actualizar()
-        self._hilo.start()
+        acciones.comprobar(self.resultado, self.carpeta_destino(), self.opciones_traslado(),
+                           self._raices(), self.registro.appendPlainText)
+
+    def confirmar_traslado(self, pregunta, titulo):
+        """Si/No, con No por defecto (REQ-014 D-01). Los tests la sustituyen."""
+        caja = QMessageBox(QMessageBox.Icon.Question, titulo, pregunta,
+                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        caja.setDefaultButton(QMessageBox.StandardButton.No)
+        caja.button(QMessageBox.StandardButton.Yes).setText("Sí")
+        return caja.exec() == QMessageBox.StandardButton.Yes
+
+    def trasladar(self, mover):
+        """"Mover archivos" o "Copiar archivos" (CAMBIO-04)."""
+        opciones = self.opciones_traslado()
+        destino = opciones["destino"]
+        # al copiar, "Proteccion" no cuenta (D-03); los protegidos nunca
+        archivos, conservados = acciones.preparar(self.resultado,
+                                                  mover and opciones["proteccion"])
+        if not archivos and not conservados:
+            return
+        pregunta = pregunta_de_traslado(mover, len(archivos), sum(a.tamano for a in archivos),
+                                        destino)
+        if not self.confirmar_traslado(pregunta, "Mover archivos" if mover
+                                       else "Copiar archivos"):
+            return
+        raices = self._raices()
+
+        def accion(registro):
+            return acciones.trasladar(archivos, destino, opciones, mover, raices, registro,
+                                      self._control, conservados)
+
+        def al_acabar(informe):
+            if mover and informe.hechos:
+                self.eliminados.emit(informe.hechos)
+            return informe.detenido and "La operación se detuvo: %s%s" % (
+                informe.detenido,
+                "\n\nLo movido hasta ese momento ya no está en la lista." if mover else "")
+
+        self._lanzar(accion, al_acabar)
 
     def _cancelar(self):
         if self._control is not None:
@@ -322,12 +515,11 @@ class Eliminar(QWidget):
         self._hilo.wait()
         self._hilo = None
         self._control = None
-        if informe is not None and informe.eliminados:
-            self.eliminados.emit(informe.eliminados)
+        al_acabar, self._al_acabar = self._al_acabar, None
+        aviso = al_acabar(informe) if informe is not None else ""
         self.actualizar()
-        if informe is not None and informe.detenido:
-            self.avisar("La operación se detuvo: %s\n\nLo eliminado hasta ese momento ya no "
-                        "está en la lista." % informe.detenido)
+        if aviso:
+            self.avisar(aviso)
 
 
 def ver_papelera():

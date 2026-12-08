@@ -5,6 +5,7 @@ llamada a Windows se cambia por un doble que anota que se le pidio y borra direc
 """
 
 import os
+from types import SimpleNamespace
 
 from core import acciones
 from core.analisis import Archivo, Control, Resultado
@@ -203,3 +204,224 @@ def test_shell_permanente_borra_sin_papelera(tmp_path):
     ruta.write_text("x")
     acciones.borrar_en_windows(str(ruta), papelera=False, shell=True)
     assert not ruta.exists()
+
+
+# ---- mover y copiar (REQ-015) ----
+
+def _traslado(**cambios):
+    """Las casillas de 10b, sin el shell para ir directo."""
+    return dict(acciones.traslado_de_ajustes(None), shell=False, **cambios)
+
+
+def _destino(tmp_path):
+    destino = tmp_path / "destino"
+    destino.mkdir()
+    return destino
+
+
+def test_traslado_por_defecto_como_10b():
+    assert acciones.traslado_de_ajustes(None) == {
+        "sobrescribir": False, "shell": True, "saltar": True, "carpetas_vacias": True,
+        "proteccion": True, "destino": "", "subcarpetas": acciones.PLANO}
+    raro = acciones.traslado_de_ajustes({"sobrescribir": "si", "destino": 3, "subcarpetas": "x",
+                                         "shell": False})
+    assert not raro["sobrescribir"] and raro["destino"] == "" and not raro["shell"]
+    assert raro["subcarpetas"] == acciones.PLANO
+
+
+def test_mover_lleva_los_marcados_y_los_quita_del_resultado(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    archivos, conservados = acciones.preparar(r)
+    lineas = []
+    informe = acciones.trasladar(archivos, str(destino), _traslado(carpetas_vacias=False),
+                                 True, [str(tmp_path)], lineas.append, conservados=conservados)
+    assert informe.hechos == [r.grupos[0][1], r.grupos[1][1]]
+    assert sorted(os.listdir(destino)) == ["dos.txt", "uno.txt"]
+    assert not (tmp_path / "b" / "uno.txt").exists()
+    assert (tmp_path / "a" / "uno.txt").exists()
+    assert lineas[0] == "Movido: %s a %s" % (r.grupos[0][1].ruta, destino / "uno.txt")
+    assert lineas[-1] == "2 archivo(s) movido(s) (300 Bytes)"
+
+
+def test_copiar_no_toca_el_origen_ni_el_resultado(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    archivos, _ = acciones.preparar(r, proteccion=False)
+    lineas = []
+    informe = acciones.trasladar(archivos, str(destino), _traslado(), False, [str(tmp_path)],
+                                 lineas.append)
+    assert len(informe.hechos) == 2 and not informe.carpetas
+    assert (tmp_path / "b" / "uno.txt").exists() and (destino / "uno.txt").exists()
+    assert (destino / "uno.txt").read_bytes() == (tmp_path / "b" / "uno.txt").read_bytes()
+    assert [a.marcado for g in r.grupos for a in g] == [False, True, False, True]
+    assert lineas[-1] == "2 archivo(s) copiado(s) (300 Bytes)"
+
+
+def test_no_sobrescribe_si_no_se_pide(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    (destino / "uno.txt").write_bytes(b"ya estaba")
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.trasladar(archivos, str(destino), _traslado(), True, [str(tmp_path)])
+    assert (destino / "uno.txt").read_bytes() == b"ya estaba"
+    assert (tmp_path / "b" / "uno.txt").exists()
+    assert informe.saltados == [(r.grupos[0][1].ruta, "ya existe en el destino")]
+    assert informe.hechos == [r.grupos[1][1]]
+
+
+def test_choque_sin_saltar_detiene(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    (destino / "uno.txt").write_bytes(b"ya estaba")
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.trasladar(archivos, str(destino), _traslado(saltar=False), False)
+    assert informe.detenido == "ya existe en el destino" and not informe.hechos
+    assert not (destino / "dos.txt").exists()
+
+
+def test_sobrescribe_si_se_pide(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    (destino / "uno.txt").write_bytes(b"ya estaba")
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.trasladar(archivos, str(destino), _traslado(sobrescribir=True), True)
+    assert len(informe.hechos) == 2
+    assert (destino / "uno.txt").read_bytes() == b"uno" * 50
+
+
+def test_nombres_repetidos_entre_marcados_son_problema(tmp_path):
+    """Dos marcados de grupos distintos con el mismo nombre: el segundo no pisa al primero."""
+    r = Resultado(grupos=[[_archivo(tmp_path / "a" / "f.txt", b"1" * 10),
+                           _archivo(tmp_path / "b" / "f.txt", b"1" * 10, marcado=True)],
+                          [_archivo(tmp_path / "c" / "f.txt", b"2" * 20),
+                           _archivo(tmp_path / "d" / "f.txt", b"2" * 20, marcado=True)]])
+    destino = _destino(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.trasladar(archivos, str(destino), _traslado(sobrescribir=True), False)
+    assert (destino / "f.txt").read_bytes() == b"1" * 10
+    assert informe.saltados == [(r.grupos[1][1].ruta, "nombre repetido entre los marcados")]
+
+
+def test_destino_inexistente_detiene_sin_tocar_nada(tmp_path):
+    r = _resultado(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    informe = acciones.trasladar(archivos, str(tmp_path / "no_esta"), _traslado(), True)
+    assert informe.detenido == "la carpeta de destino no existe" and not informe.hechos
+    assert (tmp_path / "b" / "uno.txt").exists()
+
+
+def _foto(carpeta):
+    return sorted((str(p), p.read_bytes()) for p in carpeta.rglob("*") if p.is_file())
+
+
+def test_comprobar_no_modifica_nada(tmp_path):
+    r = _resultado(tmp_path)
+    _destino(tmp_path)
+    antes = _foto(tmp_path)
+    lineas = []
+    n = acciones.comprobar(r, str(tmp_path / "destino"), _traslado(), [str(tmp_path)],
+                           lineas.append)
+    assert n == 0 and lineas == ["Sin problemas"]
+    assert _foto(tmp_path) == antes
+
+
+def test_comprobar_informa_los_choques(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    (destino / "uno.txt").write_bytes(b"ya estaba")
+    os.remove(r.grupos[1][1].ruta)
+    for a in r.grupos[0]:
+        a.marcado = True        # grupo entero: "Proteccion" conserva a/uno.txt
+    lineas = []
+    n = acciones.comprobar(r, str(destino), _traslado(), [str(tmp_path)], lineas.append)
+    assert n == 2
+    assert lineas == [
+        "Se conservará al mover por Protección: %s" % r.grupos[0][0].ruta,
+        "Problema: %s (ya existe en el destino: %s)" % (r.grupos[0][1].ruta,
+                                                       destino / "uno.txt"),
+        "Problema: %s (ya no existe)" % r.grupos[1][1].ruta,
+        "2 problema(s)"]
+
+
+def test_comprobar_sin_destino_y_sin_espacio(tmp_path, monkeypatch):
+    r = _resultado(tmp_path)
+    assert acciones.comprobar(r, "", _traslado()) == 1
+    destino = _destino(tmp_path)
+    monkeypatch.setattr(acciones.shutil, "disk_usage", lambda ruta: SimpleNamespace(free=10))
+    lineas = []
+    assert acciones.comprobar(r, str(destino), _traslado(), (), lineas.append) == 1
+    assert lineas[0].startswith("Problema: espacio insuficiente en la unidad de destino")
+
+
+def test_protegido_no_se_mueve_ni_se_copia(tmp_path):
+    r = _resultado(tmp_path)
+    r.grupos[0][1].protegido = True         # marcado a mano por error
+    destino = _destino(tmp_path)
+    lineas = []
+    acciones.comprobar(r, str(destino), _traslado(), (), lineas.append)
+    assert lineas[0] == "Protegido, se saltará: %s" % r.grupos[0][1].ruta
+    for mover in (False, True):
+        archivos, _ = acciones.preparar(r, proteccion=False)
+        acciones.trasladar(archivos, str(destino), _traslado(sobrescribir=True), mover)
+    assert os.listdir(destino) == ["dos.txt"]
+    assert (tmp_path / "b" / "uno.txt").exists()
+
+
+def test_estructura_desde_la_ruta_de_busqueda(tmp_path):
+    fotos = tmp_path / "Fotos"
+    r = Resultado(grupos=[[_archivo(tmp_path / "otra" / "a.jpg"),
+                           _archivo(fotos / "2020" / "a.jpg", marcado=True)],
+                          [_archivo(tmp_path / "otra" / "b.jpg", b"b" * 9),
+                           _archivo(fotos / "b.jpg", b"b" * 9, marcado=True)]])
+    destino = _destino(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    opciones = _traslado(subcarpetas=acciones.ESTRUCTURA)
+    acciones.trasladar(archivos, str(destino), opciones, False, [str(tmp_path), str(fotos)])
+    assert (destino / "2020" / "a.jpg").exists() and (destino / "b.jpg").exists()
+    fuera = r.grupos[0][0]                  # fuera de toda ruta de busqueda: va plano
+    assert acciones.destino_de(fuera, "D:\\x", acciones.ESTRUCTURA, [str(fotos)]) == "D:\\x\\a.jpg"
+
+
+def test_mover_elimina_carpetas_que_quedaron_vacias(tmp_path):
+    r = Resultado(grupos=[[_archivo(tmp_path / "a" / "f.txt"),
+                           _archivo(tmp_path / "b" / "c" / "f.txt", marcado=True)]])
+    destino = _destino(tmp_path)
+    informe = acciones.trasladar(acciones.preparar(r)[0], str(destino), _traslado(), True,
+                                 [str(tmp_path)])
+    assert informe.carpetas == [str(tmp_path / "b" / "c"), str(tmp_path / "b")]
+    assert not (tmp_path / "b").exists() and tmp_path.exists()
+
+
+def test_copiar_no_elimina_carpetas(tmp_path):
+    r = _resultado(tmp_path)
+    destino = _destino(tmp_path)
+    acciones.trasladar(acciones.preparar(r, False)[0], str(destino), _traslado(), False,
+                       [str(tmp_path)])
+    assert (tmp_path / "b").is_dir()
+
+
+def test_cancelar_detiene_el_traslado(tmp_path):
+    r = _resultado(tmp_path)
+    archivos, _ = acciones.preparar(r)
+    control = Control()
+
+    def copiar_y_cancelar(origen, destino, mover, shell):
+        acciones.trasladar_en_windows(origen, destino, mover, False)
+        control.cancelar()
+
+    informe = acciones.trasladar(archivos, str(_destino(tmp_path)), _traslado(), False,
+                                 control=control, operar=copiar_y_cancelar)
+    assert informe.cancelado and len(informe.hechos) == 1
+
+
+def test_shell_mueve_y_copia(tmp_path):
+    """El shell de Windows, sobre la carpeta temporal: crea la subcarpeta y no pregunta."""
+    origen = tmp_path / "f.txt"
+    origen.write_bytes(b"datos")
+    copia = tmp_path / "d" / "sub" / "f.txt"
+    acciones.trasladar_en_windows(str(origen), str(copia), mover=False, shell=True)
+    assert origen.exists() and copia.read_bytes() == b"datos"
+    movido = tmp_path / "e" / "f.txt"
+    acciones.trasladar_en_windows(str(origen), str(movido), mover=True, shell=True)
+    assert not origen.exists() and movido.read_bytes() == b"datos"
