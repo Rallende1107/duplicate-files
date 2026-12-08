@@ -1,4 +1,4 @@
-"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005 a REQ-007).
+"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005 a REQ-007, REQ-014).
 
 Cada pagina llega con su REQ; las que faltan estan vacias.
 """
@@ -15,6 +15,7 @@ from gui.buscando import Buscando
 from gui.componentes import imagen
 from gui.criterios import Criterios
 from gui.duplicados import Duplicados
+from gui.eliminar import Eliminar
 from gui.ubicacion import Ubicacion
 from main import __app_name__
 
@@ -156,8 +157,12 @@ class Ventana(QMainWindow):
         self.buscando.cambio.connect(self._al_cambiar_el_analisis)
         self.duplicados = Duplicados(carpeta_ajustes)
         self.duplicados.lista_cambiada.connect(self._al_cambiar_la_lista)
+        self.eliminar = Eliminar(carpeta_ajustes)
+        self.eliminar.eliminados.connect(self.duplicados.quitar)
+        self.duplicados.modelo.marcas.connect(self.eliminar.actualizar)
         paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion,
-                   "analizar": self.buscando, "archivos": self.duplicados}
+                   "analizar": self.buscando, "archivos": self.duplicados,
+                   "eliminar": self.eliminar}
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
             p = Pestana(titulo, subtitulo, nombre_icono, color)
             self.pestanas[clave] = p
@@ -213,6 +218,7 @@ class Ventana(QMainWindow):
         if pagina.estado is None:
             archivos = pagina.resultado.en_grupos if pagina.resultado else 0
             self.duplicados.fijar(pagina.resultado)
+            self.eliminar.fijar(pagina.resultado)
             self.fijar_recuentos(archivos, 0)
             if archivos and pagina.ir_a_resultados.isChecked():
                 self.pestanas["archivos"].setChecked(True)
@@ -224,6 +230,7 @@ class Ventana(QMainWindow):
 
     def closeEvent(self, evento):
         self.buscando.detener()         # un analisis en marcha se cancela antes de cerrar
+        self.eliminar.detener()
         super().closeEvent(evento)
 
     def _acomodar(self, ancho=None):

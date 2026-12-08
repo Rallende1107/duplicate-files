@@ -226,6 +226,15 @@ def patron_y_ubicacion(ventana):
     panel.carpeta_de_fila.click()
 
 
+def eliminar_archivo(ventana):
+    """Como 13f: la copia sin proteger marcada y la pagina Eliminar archivo; no se elimina."""
+    pagina = _gemelas(ventana)
+    for fila in range(pagina.modelo.rowCount()):
+        if not pagina.modelo.archivo(fila).protegido:
+            pagina.modelo.conmutar(fila)
+    ventana.pestanas["eliminar"].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -245,6 +254,7 @@ DEMOS = {
     24: ("lista-con-vista-previa", vista_previa),
     25: ("miniaturas", miniaturas),
     26: ("asistente-patron-y-ubicacion", patron_y_ubicacion),
+    27: ("eliminar-archivo", eliminar_archivo),
 }
 
 
