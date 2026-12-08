@@ -82,6 +82,8 @@ def de_contexto(filtrado):
         lista.append(("Grupo - %d" % filtrado.grupo, "grupo"))
     if filtrado.tipo is not None:
         lista.append(("Tipo de Archivo - " + filtrado.tipo, "tipo"))
+    if filtrado.texto is not None:                  # 17o
+        lista.append(('Filtrarlo: "%s"' % filtrado.texto[0], "texto"))
     return [(t.replace("&", "&&"), campo) for t, campo in lista]
 
 

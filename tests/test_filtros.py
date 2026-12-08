@@ -144,3 +144,33 @@ def test_rango_con_extremos_incluidos():
     r = _muestra()
     assert _grupos(visibles(r, Filtros(grupos_archivos=(2, 3)))) == [2, 3, 4, 5, 6]
     assert _grupos(visibles(r, Filtros(tamano_archivo=(2 * KB, 2 * KB)))) == [3]
+
+
+# ---- texto: "Usar como filtro" (REQ-011, SPEC 12.16) ----
+
+def test_coincide_dentro_sin_mayusculas():
+    assert f.coincide("rojo.png", "Rojo") and f.coincide("Rojo.png", "OJO")
+    assert not f.coincide("azul.png", "rojo")
+
+
+def test_coincide_distingue_mayusculas():
+    assert f.coincide("Rojo.png", "Rojo", mayusculas=True)
+    assert not f.coincide("rojo.png", "Rojo", mayusculas=True)
+
+
+def test_coincide_columna_completa():
+    assert not f.coincide("notas.txt", "notas", completa=True)
+    assert f.coincide("notas.txt", "notas.txt", completa=True)
+
+
+def test_coincide_completa_sin_mayusculas():
+    assert f.coincide("notas.txt", "NOTAS.TXT", completa=True)
+    assert not f.coincide("notas.txt", "NOTAS.TXT", mayusculas=True, completa=True)
+
+
+def test_filtro_de_texto_se_suma_a_los_demas():
+    r = _muestra()
+    txt = frozenset(id(a) for g in r.grupos for a in g if a.ruta.endswith(".txt"))
+    filas = visibles(r, Filtros(texto=("txt", txt), ruta=(M + "a", False)))
+    assert _nombres(filas) == ["a\\doc.txt", "a\\nota.txt"]
+    assert Filtros(texto=("txt", txt)).activos() == 1

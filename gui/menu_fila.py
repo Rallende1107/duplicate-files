@@ -151,7 +151,8 @@ def _de_una(menu, pagina, archivo):
     nombre, carpeta = _literal(ntpath.basename(archivo.ruta)), ntpath.dirname(archivo.ruta)
     dentro = DENTRO if pagina.filtrado.activos() else ""
     _entrada(menu, "Abrir " + nombre, "monitor", pagina.abrir, atajo="Enter")
-    _entrada(menu, "Previsualizar", "camera", atajo="F4")                      # REQ-011
+    _entrada(menu, "Previsualizar", "camera", lambda: pagina.abrir_previsualizar(True),
+             atajo="F4")
     menu.addSeparator()
     _entrada(menu, "Eliminar " + nombre, "trash", atajo="Del")                 # REQ-014
     _marcas(_submenu(menu, "Marcar" + dentro, "file-x"), MARCAR, pagina, archivo.ruta, carpeta,
