@@ -1,26 +1,29 @@
-"""Panel Asistente de Seleccion (REQ-008): recoge opciones y llama a core.seleccion.
+"""Panel Asistente de Seleccion (REQ-008 y REQ-013): recoge opciones y llama a core.seleccion.
 
-Que archivo se marca lo decide core/; aqui solo se arma el panel. Lo que no se comprobo en
-DCP (SPEC 12.12) va visible y deshabilitado. Con un filtro activo (REQ-010) opera sobre lo que
-le da `ambito`: las filas a la vista.
+Que archivo se marca lo decide core/; aqui solo se arma el panel. Con un filtro activo
+(REQ-010) opera sobre lo que le da `ambito`: las filas a la vista. Las reglas, su orden y
+"Dejar marcas existentes sin cambios" se recuerdan en ajustes.json, clave "asistente".
 """
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+import ntpath
 
-from core import seleccion
+from PySide6.QtCore import QDir, QSize, Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
+
+from core import ajustes, seleccion
 from gui import tema
 from gui.componentes import BotonAyuda, icono, imagen
 
-# (texto, estrategia de core.seleccion; None = sin comprobar en DCP, deshabilitada)
+# (texto, estrategia de core.seleccion)
 ESTRATEGIAS = (
     ("Todos menos un archivo en cada grupo", seleccion.TODOS_MENOS_UNO),
     ("Sólo un archivo en cada grupo", seleccion.SOLO_UNO),
     ("Seleccionar todos menos uno en el mismo grupo y carpeta", seleccion.POR_CARPETA),
-    ("Todos los conjuntos coincidentes menos uno en cada grupo", None),
+    ("Todos los conjuntos coincidentes menos uno en cada grupo", seleccion.POR_CONJUNTOS),
 )
-# reglas 1 a 5: (texto, clave de core.seleccion; None = deshabilitada)
+# reglas 1 a 5: (texto, clave de core.seleccion)
 OPCIONES = (
     (("Fechas de modificación más antiguas", "modificacion_antigua"),
      ("Fechas de modificación más recientes", "modificacion_reciente")),
@@ -32,13 +35,17 @@ OPCIONES = (
      ("Nombre de archivo más corto en cada grupo", "nombre_corto")),
     (("Nombre de ruta más larga de cada grupo", "ruta_larga"),
      ("Nombre de ruta más corta de cada grupo", "ruta_corta"),
-     ("Mayor profundidad de carpeta en cada grupo", None),
-     ("Menor profundidad de carpeta en cada grupo", None)),
+     ("Mayor profundidad de carpeta en cada grupo", "profundidad_mayor"),
+     ("Menor profundidad de carpeta en cada grupo", "profundidad_menor")),
 )
-COLUMNAS = ("Nombre de archivo", "Ruta", "Unidad", "Tamaño", "Creado", "Modificado",
-            "Tipo de Archivo", "Hash", "Enlaces")
-VACIO = (("Menor/vacío", None), ("Mayor/no vacío", None))                    # regla 6
-TEXTO = (("Contiene", "contiene"), ("No contiene", "no_contiene"), ("Empieza por", None))
+# columnas de las reglas 6 y 7 y del patron; "Enlaces" se ve pero se omite (D-02)
+COLUMNAS = (("Nombre de archivo", seleccion.NOMBRE), ("Ruta", seleccion.RUTA),
+            ("Unidad", seleccion.UNIDAD), ("Tamaño", seleccion.TAMANO),
+            ("Creado", seleccion.CREADO), ("Modificado", seleccion.MODIFICADO),
+            ("Tipo de Archivo", seleccion.TIPO_DE_ARCHIVO), ("Hash", seleccion.HASH),
+            ("Enlaces", None))
+VACIO = (("Menor/vacío", "menor"), ("Mayor/no vacío", "mayor"))               # regla 6
+TEXTO = (("Contiene", "contiene"), ("No contiene", "no_contiene"), ("Empieza por", "empieza"))
 POR_COLUMNA, POR_TEXTO = 5, 6           # tipos de las reglas 6 y 7
 
 
@@ -72,8 +79,7 @@ class Regla(QWidget):
         if tipo < POR_COLUMNA:
             self.opcion = _desplegable(OPCIONES[tipo])
         else:
-            self.columna = _desplegable([(c, c if i == 0 else None)
-                                         for i, c in enumerate(COLUMNAS)])
+            self.columna = _desplegable(COLUMNAS)
             fila.addWidget(self.columna)
             self.opcion = _desplegable(VACIO if tipo == POR_COLUMNA else TEXTO)
         fila.addWidget(self.opcion)
@@ -89,9 +95,6 @@ class Regla(QWidget):
         fila.addWidget(self.subir)
         fila.addWidget(self.bajar)
         self.casilla.toggled.connect(self._negrita)
-        if tipo == POR_COLUMNA:             # sin comprobar en DCP (D-02)
-            for w in (self.casilla, self.columna, self.opcion, self.mas):
-                w.setEnabled(False)
 
     def _negrita(self, marcada):
         for combo in (self.columna, self.opcion):
@@ -101,18 +104,39 @@ class Regla(QWidget):
                 combo.setFont(fuente)
 
     def par(self):
-        """(clave, texto) para core.seleccion."""
-        return self.opcion.currentData(), self.texto.text() if self.texto else ""
+        """(clave, texto, columna) para core.seleccion."""
+        return (self.opcion.currentData(), self.texto.text() if self.texto else "",
+                self.columna.currentData() if self.columna else seleccion.NOMBRE)
+
+    def estado(self):
+        """Lo que se recuerda en ajustes.json (CAMBIO-04)."""
+        clave, texto, columna = self.par()
+        return {"tipo": self.tipo, "marcada": self.casilla.isChecked(), "opcion": clave,
+                "columna": columna if self.columna else None, "texto": texto}
+
+    def fijar(self, estado):
+        """Lo contrario de estado(); lo que no se entiende se deja como esta."""
+        for combo, clave in ((self.opcion, estado.get("opcion")),
+                             (self.columna, estado.get("columna"))):
+            i = combo.findData(clave) if combo and isinstance(clave, str) else -1
+            if i >= 0:
+                combo.setCurrentIndex(i)
+        if self.texto and isinstance(estado.get("texto"), str):
+            self.texto.setText(estado["texto"])
+        self.casilla.setChecked(estado.get("marcada") is True)
 
 
 class Asistente(QFrame):
     cambio = Signal()           # las marcas cambiaron: la lista se repinta
     cerrado = Signal()          # se pulso la "✕"
 
-    def __init__(self):
+    def __init__(self, carpeta_ajustes=None):
         super().__init__()
+        self._carpeta = carpeta_ajustes
         self.resultado = None
         self.ambito = None      # funcion: el resultado sobre el que operar, o None si es entero
+        self.texto_de = seleccion.texto_de      # (archivo, columna) -> lo que dice la lista
+        self.fila = None        # funcion: el archivo de la fila pulsada, o None
         self._foto = None       # marcas de antes de la ultima operacion
         self.avisos = []        # "Dentro de los archivos filtrados" (19a)
         self.setFixedWidth(tema.ASSISTANT_PANEL_WIDTH)
@@ -123,9 +147,9 @@ class Asistente(QFrame):
         self._cuerpo.setSpacing(6)
         self._por_grupo()
         self._cuerpo.addWidget(self._separador())
-        self.por_texto = self._seccion("Seleccionar por patrón de texto", abierta=False)
+        self._por_texto()
         self._cuerpo.addWidget(self._separador())
-        self.por_ubicacion = self._seccion("Seleccionar por ubicación", abierta=False)
+        self._por_ubicacion()
         self._cuerpo.addWidget(self._separador())
         self._operaciones()
         self._cuerpo.addStretch()
@@ -141,6 +165,7 @@ class Asistente(QFrame):
         panel.addWidget(self._separador())
         panel.addWidget(desplazable, 1)
         self.restablecer()
+        self._cargar()
 
     def fijar(self, resultado):
         """Un analisis nuevo: no hay marcas anteriores que devolver (D-06)."""
@@ -170,7 +195,7 @@ class Asistente(QFrame):
         fila.addWidget(self.cerrar)
         return fila
 
-    def _aviso(self):
+    def _aviso(self, capa):
         caja = QWidget()
         fila = QHBoxLayout(caja)
         fila.setContentsMargins(4, 0, 0, 0)
@@ -184,7 +209,7 @@ class Asistente(QFrame):
         fila.addStretch()
         caja.hide()
         self.avisos.append(caja)
-        self._cuerpo.addWidget(caja)
+        capa.addWidget(caja)
 
     def mostrar_filtrado(self, activo):
         for aviso in self.avisos:
@@ -197,24 +222,46 @@ class Asistente(QFrame):
         return linea
 
     def _seccion(self, texto, abierta):
-        """Titulo con flecha en circulo. Las plegadas no se probaron en DCP (D-08)."""
+        """Titulo con flecha en circulo que pliega y despliega lo de debajo (15a). Devuelve
+        el boton y la capa donde va el contenido."""
         boton = QPushButton(texto)
         boton.setObjectName("seccion")
-        boton.setIcon(icono("circle-chevron-up" if abierta else "circle-chevron-down",
-                            tema.TEXT_PRIMARY, 20))
         boton.setIconSize(QSize(20, 20))
-        boton.setEnabled(abierta)
+        contenido = QWidget()
+        capa = QVBoxLayout(contenido)
+        capa.setContentsMargins(0, 0, 0, 0)
+        capa.setSpacing(6)
+        boton.contenido = contenido
+
+        def mostrar(visible):
+            contenido.setVisible(visible)
+            boton.setIcon(icono("circle-chevron-up" if visible else "circle-chevron-down",
+                                tema.TEXT_PRIMARY, 20))
+
+        boton.clicked.connect(lambda: mostrar(contenido.isHidden()))
+        mostrar(abierta)
         self._cuerpo.addWidget(boton)
-        return boton
+        self._cuerpo.addWidget(contenido)
+        return boton, capa
+
+    def _llave(self, capa):
+        """La raya azul a la izquierda que agrupa controles (15a)."""
+        llave = QFrame()
+        llave.setObjectName("reglas")
+        dentro = QVBoxLayout(llave)
+        dentro.setContentsMargins(8, 2, 0, 2)
+        dentro.setSpacing(4)
+        capa.addWidget(llave)
+        return dentro
 
     def _por_grupo(self):
-        self._seccion("Seleccionar por grupo", abierta=True)
+        self.por_grupo, capa = self._seccion("Seleccionar por grupo", abierta=True)
         self.estrategia = _desplegable(ESTRATEGIAS)
-        self._cuerpo.addWidget(self.estrategia, 0, Qt.AlignmentFlag.AlignLeft)
-        self._aviso()
+        capa.addWidget(self.estrategia, 0, Qt.AlignmentFlag.AlignLeft)
+        self._aviso(capa)
         rotulo = QLabel("Marcar preferentemente, cuando sea posible (por orden de preferencia):")
         rotulo.setObjectName("negrita")
-        self._cuerpo.addWidget(rotulo)
+        capa.addWidget(rotulo)
 
         llave = QFrame()
         llave.setObjectName("reglas")
@@ -222,17 +269,98 @@ class Asistente(QFrame):
         self._filas.setContentsMargins(0, 2, 0, 2)
         self._filas.setSpacing(4)
         self.reglas = []
-        self._cuerpo.addWidget(llave)
+        capa.addWidget(llave)
         self.boton_restablecer = QPushButton("Restablecer")
-        self.boton_restablecer.clicked.connect(self.restablecer)
-        self._cuerpo.addWidget(self.boton_restablecer, 0, Qt.AlignmentFlag.AlignRight)
+        self.boton_restablecer.clicked.connect(lambda: (self.restablecer(), self._guardar()))
+        capa.addWidget(self.boton_restablecer, 0, Qt.AlignmentFlag.AlignRight)
         self.dejar_marcas = QCheckBox("Dejar marcas existentes sin cambios")
-        self._cuerpo.addWidget(self.dejar_marcas)
+        self.dejar_marcas.toggled.connect(self._guardar)
+        capa.addWidget(self.dejar_marcas)
         self.seleccionar = QPushButton("Seleccionar por grupo")
         self.seleccionar.setIcon(icono("files", tema.TEXT_SECONDARY, 18))
         self.seleccionar.setMinimumWidth(188)
         self.seleccionar.clicked.connect(self._seleccionar)
-        self._cuerpo.addWidget(self.seleccionar, 0, Qt.AlignmentFlag.AlignLeft)
+        capa.addWidget(self.seleccionar, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def _por_texto(self):
+        """"Seleccionar por patron de texto" (CAMBIO-02)."""
+        self.por_texto, capa = self._seccion("Seleccionar por patrón de texto", abierta=False)
+        dentro = self._llave(capa)
+        rejilla = QGridLayout()
+        rejilla.setSpacing(6)
+        self.columna_patron = _desplegable(COLUMNAS)
+        self.patron = QLineEdit()
+        derecha = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        rejilla.addWidget(QLabel("Nombre de columna"), 0, 0, derecha)
+        rejilla.addWidget(self.columna_patron, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        rejilla.addWidget(QLabel("Texto"), 1, 0, derecha)
+        rejilla.addWidget(self.patron, 1, 1)
+        dentro.addLayout(rejilla)
+        self.completa = QCheckBox("Comparar columna completa")
+        self.mayusculas = QCheckBox("Distinguir mayúsculas y minúsculas")
+        self.regular = QCheckBox("Usar expresiones regulares")
+        self.regular.toggled.connect(lambda si: self.completa.setEnabled(not si))
+        for casilla in (self.completa, self.mayusculas, self.regular):
+            dentro.addWidget(casilla)
+        self.dejar_patron = QCheckBox("Dejar marcas existentes sin cambios")
+        capa.addWidget(self.dejar_patron)
+        self.marcar_patron = QPushButton("Marcar")
+        self.marcar_patron.setIcon(icono("file-check", tema.TEXT_SECONDARY, 18))
+        self.marcar_patron.clicked.connect(lambda: self._por_patron(True))
+        self.desmarcar_patron = QPushButton("Desmarcar")
+        self.desmarcar_patron.setIcon(icono("file-minus", tema.TEXT_SECONDARY, 18))
+        self.desmarcar_patron.clicked.connect(lambda: self._por_patron(False))
+        fila = QHBoxLayout()
+        fila.setSpacing(8)
+        fila.addWidget(self.marcar_patron)
+        fila.addWidget(self.desmarcar_patron)
+        fila.addStretch()
+        capa.addLayout(fila)
+
+    def _por_ubicacion(self):
+        """"Seleccionar por ubicacion" (CAMBIO-03)."""
+        self.por_ubicacion, capa = self._seccion("Seleccionar por ubicación", abierta=False)
+        capa.addWidget(QLabel("Rutas de búsqueda"))
+        self.carpeta = QLineEdit()
+        self.elegir_carpeta = QPushButton()
+        self.elegir_carpeta.setIcon(icono("folder", tema.TEXT_SECONDARY, 18))
+        self.elegir_carpeta.setToolTip("Elegir carpeta")
+        self.elegir_carpeta.clicked.connect(self._elegir_carpeta)
+        self.carpeta_de_fila = QPushButton()
+        self.carpeta_de_fila.setIcon(icono("clipboard-copy", tema.TEXT_SECONDARY, 18))
+        self.carpeta_de_fila.setToolTip("Carpeta de la fila seleccionada")
+        self.carpeta_de_fila.clicked.connect(self._copiar_carpeta)
+        fila = QHBoxLayout()
+        fila.setSpacing(6)
+        fila.addWidget(self.carpeta, 1)
+        fila.addWidget(self.elegir_carpeta)
+        fila.addWidget(self.carpeta_de_fila)
+        capa.addLayout(fila)
+        self.subcarpetas = QCheckBox("Incluir subcarpetas de esta ruta")
+        self.subcarpetas.setChecked(True)
+        capa.addWidget(self.subcarpetas)
+        self.conservar_dentro, self.marca_afuera = self._bloque(
+            capa, "Marcar todos los archivos fuera de esta carpeta que tienen un duplicado "
+                  "dentro de esta carpeta",
+            "Conservar además (desmarcar) los archivos de esta carpeta", "Marca afuera", True)
+        self.conservar_fuera, self.marcar_dentro = self._bloque(
+            capa, "Marcar los archivos de esta carpeta que tiene duplicados en otro lugar.",
+            "Conservar además (desmarcar) los archivos en otro lugar", "Marcar", False)
+
+    def _bloque(self, capa, titulo, conservar, texto, afuera):
+        dentro = self._llave(capa)
+        rotulo = QLabel(titulo)
+        rotulo.setObjectName("negrita")
+        rotulo.setWordWrap(True)
+        dentro.addWidget(rotulo)
+        casilla = QCheckBox(conservar)
+        casilla.setChecked(True)
+        dentro.addWidget(casilla)
+        boton = QPushButton(texto)
+        boton.setMinimumWidth(120)
+        boton.clicked.connect(lambda: self._por_ubicacion_con(afuera, casilla.isChecked()))
+        dentro.addWidget(boton, 0, Qt.AlignmentFlag.AlignLeft)
+        return casilla, boton
 
     def _operaciones(self):
         self.deshacer = QPushButton("Deshacer la última operación de selección")
@@ -246,7 +374,7 @@ class Asistente(QFrame):
         self.invertir = QPushButton("Invertir marcas de selección")
         self.invertir.setIcon(icono("refresh-cw", tema.TEXT_SECONDARY, 18))
         self.invertir.clicked.connect(lambda: self.operar(seleccion.invertir))
-        self._aviso()
+        self._aviso(self._cuerpo)
         fila = QHBoxLayout()
         fila.setSpacing(8)
         fila.addWidget(self.desmarcar)
@@ -263,7 +391,7 @@ class Asistente(QFrame):
         self._filas.insertWidget(posicion, regla)
         regla.subir.clicked.connect(lambda: self._mover(regla, -1))
         regla.bajar.clicked.connect(lambda: self._mover(regla, 1))
-        if tipo == POR_TEXTO:
+        if regla.mas:
             regla.mas.clicked.connect(lambda: self._copiar(regla))
         return regla
 
@@ -275,18 +403,45 @@ class Asistente(QFrame):
             self._filas.insertWidget(hasta, regla)
 
     def _copiar(self, regla):
-        """El "+": debajo, misma comparacion, casilla marcada y texto vacio (15y)."""
-        copia = self._anadir(POR_TEXTO, self.reglas.index(regla) + 1)
+        """El "+": debajo, misma columna y comparacion, casilla marcada y texto vacio (15y)."""
+        copia = self._anadir(regla.tipo, self.reglas.index(regla) + 1)
+        copia.columna.setCurrentIndex(regla.columna.currentIndex())
         copia.opcion.setCurrentIndex(regla.opcion.currentIndex())
         copia.casilla.setChecked(True)
 
-    def restablecer(self):
+    def _quitar_reglas(self):
         for regla in self.reglas:
             self._filas.removeWidget(regla)
             regla.deleteLater()
         self.reglas = []
+
+    def restablecer(self):
+        """Las siete reglas de DCP; "Dejar marcas existentes sin cambios" no se toca."""
+        self._quitar_reglas()
         for tipo in range(7):
             self._anadir(tipo)
+
+    def _guardar(self):
+        datos = ajustes.leer(self._carpeta)
+        datos["asistente"] = {"reglas": [r.estado() for r in self.reglas],
+                              "dejar_marcas": self.dejar_marcas.isChecked()}
+        ajustes.guardar(datos, self._carpeta)
+
+    def _cargar(self):
+        """Las reglas recordadas; sin la clave, o mal formada, las de DCP."""
+        guardado = ajustes.leer(self._carpeta).get("asistente")
+        if not isinstance(guardado, dict):
+            return
+        reglas = guardado.get("reglas")
+        reglas = [e for e in reglas if isinstance(e, dict) and type(e.get("tipo")) is int
+                  and 0 <= e["tipo"] < 7] if isinstance(reglas, list) else []
+        if reglas:
+            self._quitar_reglas()
+            for estado in reglas:
+                self._anadir(estado["tipo"]).fijar(estado)
+        self.dejar_marcas.blockSignals(True)
+        self.dejar_marcas.setChecked(guardado.get("dejar_marcas") is True)
+        self.dejar_marcas.blockSignals(False)
 
     # ---- operaciones ----
 
@@ -304,7 +459,33 @@ class Asistente(QFrame):
     def _seleccionar(self):
         reglas = [r.par() for r in self.reglas if r.casilla.isChecked()]
         estrategia, dejar = self.estrategia.currentData(), self.dejar_marcas.isChecked()
-        self.operar(lambda r: seleccion.por_grupo(r, estrategia, reglas, dejar))
+        self._guardar()
+        self.operar(lambda r: seleccion.por_grupo(r, estrategia, reglas, dejar, self.texto_de))
+
+    def _por_patron(self, valor):
+        columna, patron = self.columna_patron.currentData(), self.patron.text()
+        opciones = dict(mayusculas=self.mayusculas.isChecked(),
+                        completa=self.completa.isChecked() and not self.regular.isChecked(),
+                        regular=self.regular.isChecked(), valor=valor,
+                        dejar_marcas=self.dejar_patron.isChecked())
+        self.operar(lambda r: seleccion.por_patron(r, lambda a: self.texto_de(a, columna),
+                                                   patron, **opciones))
+
+    def _por_ubicacion_con(self, afuera, conservar):
+        carpeta, subcarpetas = self.carpeta.text().strip(), self.subcarpetas.isChecked()
+        self.operar(lambda r: seleccion.por_ubicacion(r, carpeta, subcarpetas, afuera,
+                                                      conservar))
+
+    def _elegir_carpeta(self):
+        """El dialogo de Windows; la carpeta elegida va al campo (D-04)."""
+        carpeta = QFileDialog.getExistingDirectory(self, "Rutas de búsqueda", self.carpeta.text())
+        if carpeta:
+            self.carpeta.setText(QDir.toNativeSeparators(carpeta))
+
+    def _copiar_carpeta(self):
+        archivo = self.fila() if self.fila else None
+        if archivo is not None:
+            self.carpeta.setText(ntpath.dirname(archivo.ruta))
 
     def _deshacer(self):
         seleccion.restaurar(self.resultado, self._foto)

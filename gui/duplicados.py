@@ -45,6 +45,11 @@ ALTO_CON_IMAGEN, ALTO_SIN_IMAGEN = 94, 31              # filas de la lista con v
 # el desplegable de la busqueda (17m); "Enlaces" se omite por ahora (D-06)
 BUSCABLES = [(COLUMNAS[c], c) for c in (NOMBRE, RUTA, UNIDAD, TAMANO, CREADO, MODIFICADO, TIPO,
                                         HASH)]
+# columna de core.seleccion (reglas y patron del Asistente, REQ-013) -> columna de la lista
+COLUMNA_DE = {seleccion.NOMBRE: NOMBRE, seleccion.RUTA: RUTA, seleccion.UNIDAD: UNIDAD,
+              seleccion.TAMANO: TAMANO, seleccion.CREADO: CREADO,
+              seleccion.MODIFICADO: MODIFICADO, seleccion.TIPO_DE_ARCHIVO: TIPO,
+              seleccion.HASH: HASH}
 SIN_MARCAS = "No hay archivos marcados para eliminar."
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
@@ -418,8 +423,10 @@ class Duplicados(QWidget):
         self.modelo = Modelo()
         self.lista = self._lista()
         self.barra = BarraEstado()
-        self.panel = Asistente()
+        self.panel = Asistente(carpeta_ajustes)
         self.panel.ambito = self._ambito
+        self.panel.texto_de = lambda a, columna: texto_de(a, COLUMNA_DE[columna])
+        self.panel.fila = self.actual
         self.panel.cambio.connect(self.modelo.marcas_cambiadas)
         self.panel.cerrado.connect(lambda: self._abrir_asistente(False))
         self.modelo.marcas.connect(self._al_cambiar_las_marcas)

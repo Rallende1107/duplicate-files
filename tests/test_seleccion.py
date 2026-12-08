@@ -299,3 +299,158 @@ def test_deshacer_tras_quitar_no_marca_otros_archivos():
     seleccion.quitar(r, r.grupos[0])            # se va el primer grupo: las filas se corren
     seleccion.restaurar(r, foto)
     assert _marcadas(r) == ["a\\rojo.png"]
+
+
+# ---- REQ-013: cuarta estrategia, reglas 5 a 7, patron de texto y ubicacion ----
+
+def test_cuarta_estrategia_marca_todos_menos_un_conjunto():
+    r = _con(("contiene", "copia"), estrategia=seleccion.POR_CONJUNTOS)
+    assert _marcados(r, 2) == ["a\\informe_copia.txt"]
+    r = _con("nombre_largo", estrategia=seleccion.POR_CONJUNTOS)
+    assert _sin_marcar(r, 3) == ["a\\n.txt"]
+    assert _sin_marcar(r, 2) == ["a\\informe 2.txt"]          # los dos de 17 letras, un conjunto
+
+
+def test_cuarta_estrategia_empate_no_marca():
+    assert _con("pequenos", estrategia=seleccion.POR_CONJUNTOS).marcados == 0
+    assert _marcados(_con("modificacion_antigua", estrategia=seleccion.POR_CONJUNTOS), 4) == []
+
+
+def test_cuarta_estrategia_sin_reglas_no_marca():
+    assert _con(estrategia=seleccion.POR_CONJUNTOS).marcados == 0
+
+
+def test_regla_6_menor_marca_el_menor():
+    assert _sin_marcar(_con(("menor", "", seleccion.MODIFICADO)), 1) == ["a\\fecha3.txt"]
+    assert _sin_marcar(_con(("menor", "", seleccion.NOMBRE)), 3) == ["a\\nnn.txt"]
+    r = Resultado(grupos=[[_archivo("a\\x.txt"), _archivo("b\\x.txt")]])
+    r.grupos[0][1].hash = "ab"
+    seleccion.por_grupo(r, TODOS_MENOS_UNO, [("menor", "", seleccion.HASH)])
+    assert _marcados(r, 1) == ["a\\x.txt"]                    # vacio, el menor
+
+
+def test_regla_6_mayor_marca_el_mayor():
+    assert _sin_marcar(_con(("mayor", "", seleccion.MODIFICADO)), 1) == ["a\\fecha1.txt"]
+    assert _sin_marcar(_con(("mayor", "", seleccion.NOMBRE)), 3) == ["a\\n.txt"]
+    r = Resultado(grupos=[[_archivo("a\\x.txt"), _archivo("b\\x.txt")]])
+    r.grupos[0][1].hash = "ab"
+    seleccion.por_grupo(r, TODOS_MENOS_UNO, [("mayor", "", seleccion.HASH)])
+    assert _marcados(r, 1) == ["b\\x.txt"]
+
+
+def test_regla_7_empieza_por_sin_mayusculas():
+    r = _con(("empieza", "INFORME_"))
+    assert _sin_marcar(r, 2) == ["a\\informe 2.txt"]
+    assert _sin_marcar(_con(("empieza", "")), 2) == ["a\\informe_final.txt"]   # vacio no cuenta
+
+
+def test_regla_7_en_columna_ruta():
+    assert _sin_marcar(_con(("no_contiene", "LARGA", seleccion.RUTA)), 4) == [
+        "bb\\larga\\ruta.txt"]
+    leer = lambda a, c: "Archivo TXT" if c == seleccion.TIPO_DE_ARCHIVO else ""  # noqa: E731
+    r = _muestra()
+    seleccion.por_grupo(r, SOLO_UNO, [("empieza", "archivo", seleccion.TIPO_DE_ARCHIVO)],
+                        texto_de=leer)              # como lo escribe la lista
+    assert _marcados(r, 1) == ["a\\fecha1.txt"]
+
+
+def test_profundidad_cuenta_carpetas():
+    assert seleccion._profundidad(Archivo("C:\\a\\b\\x.txt", 1, 0.0, 0.0, False)) == 2
+    assert _marcados(_con("profundidad_mayor", estrategia=SOLO_UNO), 4) == ["bb\\larga\\ruta.txt"]
+    assert _sin_marcar(_con("profundidad_menor"), 4) == ["bb\\larga\\ruta.txt"]
+
+
+def test_protegido_no_se_marca_y_pasa_al_siguiente():
+    r = _muestra()
+    r.grupos[2][2].protegido = True                         # nnn.txt, el mas largo
+    seleccion.por_grupo(r, SOLO_UNO, [("nombre_largo", "")])
+    assert _marcados(r, 3) == ["a\\nn.txt"]
+    seleccion.por_grupo(r, TODOS_MENOS_UNO, [("nombre_largo", "")])
+    assert _marcados(r, 3) == ["a\\n.txt", "a\\nn.txt"]
+
+
+def _nombre(a):
+    return seleccion.texto_de(a, seleccion.NOMBRE)
+
+
+def _patron(patron, r=None, **opciones):
+    r = r or _muestra()
+    seleccion.por_patron(r, _nombre, patron, **opciones)
+    return r
+
+
+def test_patron_marca_grupo_entero():
+    r = _patron("FECHA")
+    assert r.marcados == 3 and _sin_marcar(r, 1) == []
+    assert _patron("n.txt", completa=True).marcados == 1
+    assert _patron("FECHA", mayusculas=True).marcados == 0
+
+
+def test_patron_salta_protegidos():
+    r = _muestra()
+    r.grupos[0][1].protegido = True
+    assert _marcados(_patron("fecha", r), 1) == ["a\\fecha1.txt", "a\\fecha3.txt"]
+
+
+def test_patron_desmarcar_solo_coincidencias():
+    r = _muestra()
+    seleccion.invertir(r)
+    _patron("informe", r, valor=False)
+    assert r.marcados == 9 and _marcados(r, 2) == []
+
+
+def test_patron_expresion_regular():
+    r = _patron(r"^N+\.txt$", regular=True)
+    assert _marcados(r, 3) == ["a\\n.txt", "a\\nn.txt", "a\\nnn.txt"] and r.marcados == 3
+    assert _patron(r"^N", regular=True, mayusculas=True).marcados == 0
+    r = _muestra()
+    r.marcar(r.grupos[0][0])
+    assert _patron("[", r, regular=True).marcados == 1      # mal escrita: no hace nada
+    assert _patron("").marcados == 0
+
+
+def test_patron_sustituye_marcas_sin_dejar():
+    r = _muestra()
+    r.marcar(r.grupos[0][0])                                # fecha1, a mano
+    _patron("informe", r)
+    assert r.marcados == 3 and _marcados(r, 1) == []
+    r.marcar(r.grupos[0][0])
+    _patron("n", r, completa=False, dejar_marcas=True)
+    assert "a\\fecha1.txt" in _marcados(r, 1)
+
+
+def _ubicacion(r=None, **opciones):
+    r = r or _lista()
+    seleccion.por_ubicacion(r, M + "b", **opciones)
+    return _marcadas(r)
+
+
+def test_ubicacion_marca_afuera():
+    assert _ubicacion() == ["a\\azul.png", "a\\informe.txt", "a\\rojo.png"]
+    r = _lista()
+    seleccion.invertir(r)                                   # todo marcado
+    assert _ubicacion(r) == ["a\\azul.png", "a\\informe.txt", "a\\rojo.png", "a\\tono.wav",
+                             "D:\\x\\tono.wav", "b\\solo.txt", "b\\solo2.txt"]
+
+
+def test_ubicacion_marcar_dentro():
+    assert _ubicacion(afuera=False) == ["b\\n2\\n3\\azul.PNG", "b\\informe.txt", "b\\rojo.png",
+                                        "b\\n2\\n3\\rojo.png"]
+    r = _lista()
+    seleccion.invertir(r)
+    assert "a\\azul.png" not in _ubicacion(r, afuera=False)
+
+
+def test_ubicacion_sin_conservar_deja_marcas():
+    r = _lista()
+    seleccion.invertir(r)
+    _ubicacion(r, conservar=False)
+    _ubicacion(r, afuera=False, conservar=False)
+    assert r.marcados == 11
+
+
+def test_ubicacion_sin_subcarpetas():
+    assert _ubicacion(afuera=False, subcarpetas=False) == ["b\\informe.txt", "b\\rojo.png"]
+    assert _ubicacion(subcarpetas=False) == ["a\\informe.txt", "a\\rojo.png",
+                                             "b\\n2\\n3\\rojo.png"]
+    assert seleccion.por_ubicacion(_lista(), "") is None

@@ -215,6 +215,17 @@ def miniaturas(ventana):
     pagina.seleccionar_archivo(fichas[1].archivo)
 
 
+def patron_y_ubicacion(ventana):
+    """Como 15a: "por grupo" plegada y las otras dos secciones desplegadas, con la carpeta
+    de la fila seleccionada copiada al campo."""
+    pagina = _muestra_f3(ventana)
+    panel = pagina.panel
+    for seccion in (panel.por_grupo, panel.por_texto, panel.por_ubicacion):
+        seccion.click()
+    pagina.seleccionar_fila(1)
+    panel.carpeta_de_fila.click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -233,6 +244,7 @@ DEMOS = {
     23: ("reproductor", reproductor),
     24: ("lista-con-vista-previa", vista_previa),
     25: ("miniaturas", miniaturas),
+    26: ("asistente-patron-y-ubicacion", patron_y_ubicacion),
 }
 
 
