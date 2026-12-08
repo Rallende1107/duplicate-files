@@ -191,7 +191,7 @@ def _de_una(menu, pagina, archivo):
              pagina.mostrar_carpeta, atajo="CTRL+Enter")
     _entrada(menu, "Enviar a Herramienta hash", "fingerprint", atajo="CTRL+H")  # REQ-029
     menu.addSeparator()
-    _entrada(menu, "Renombrar Archivo", "file-pen", atajo="F2")                # REQ-016
+    _entrada(menu, "Renombrar Archivo", "file-pen", pagina.renombrar_uno, atajo="F2")
     menu.addSeparator()
     _entrada(menu, "Actualizar lista", "refresh-cw", pagina.actualizar_lista, atajo="F5")
     _entrada(menu, "Propiedades", "file-search", pagina.propiedades, atajo="CTRL+P")

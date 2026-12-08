@@ -72,9 +72,12 @@ def test_las_otras_subpestanas_van_deshabilitadas(pagina):
     assert [b.text() for b in pagina.subpestanas] == [t for t, _ in eliminar.SUBPESTANAS]
     assert pagina.subpestanas[0].isChecked() and pagina.subpestanas[0].isEnabled()
     assert pagina.subpestanas[1].isEnabled()            # REQ-015
-    assert not any(b.isEnabled() for b in pagina.subpestanas[2:])
+    assert pagina.subpestanas[2].isEnabled()            # REQ-016
+    assert not any(b.isEnabled() for b in pagina.subpestanas[3:])
     pagina.subpestanas[1].click()
     assert pagina.subpaginas.currentIndex() == 1
+    pagina.subpestanas[2].click()
+    assert pagina.subpaginas.currentIndex() == 2
     pagina.subpestanas[0].click()
     assert pagina.subpaginas.currentIndex() == 0
 
@@ -240,3 +243,43 @@ def test_fallo_duro_avisa(pagina, tmp_path):
     pagina.boton.click()
     pagina.esperar()
     assert len(avisos) == 1 and "ya no existe" in avisos[0]
+
+
+# ---- Renombrar archivos (REQ-016) ----
+
+def test_renombrar_como_10c_y_se_recuerda(tmp_path):
+    carpeta = tmp_path / "ajustes"
+    primera = Eliminar(carpeta)
+    assert primera.prefijo.text() == "" and primera.sufijo.text() == "_DUPLICATE"
+    assert primera.proteccion_renombrar.isChecked()
+    assert primera.insignia_renombrar.text() == SIN
+    primera.prefijo.setText("x_")
+    assert ajustes.leer(carpeta)["renombrar"] == {"prefijo": "x_", "sufijo": "_DUPLICATE"}
+    segunda = Eliminar(carpeta)
+    assert segunda.prefijo.text() == "x_"
+
+
+def test_renombrar_sin_prefijo_ni_sufijo_deshabilitado(pagina, tmp_path):
+    assert not pagina.renombrar_boton.isEnabled()           # sin marcas
+    pagina.fijar(_marcado(tmp_path))
+    assert pagina.renombrar_boton.isEnabled()
+    pagina.sufijo.setText("")
+    assert not pagina.renombrar_boton.isEnabled()
+    pagina.prefijo.setText("p_")
+    assert pagina.renombrar_boton.isEnabled()
+
+
+def test_el_resultado_refleja_los_nombres_nuevos(pagina, tmp_path):
+    r = _marcado(tmp_path)
+    pagina.fijar(r)
+    preguntas, cambios = [], []
+    pagina.confirmar_traslado = lambda pregunta, titulo: preguntas.append(pregunta) or True
+    pagina.renombrados.connect(lambda c: cambios.extend(c))
+    pagina.renombrar_boton.click()
+    pagina.esperar()
+    assert preguntas == ["¿Renombrar 2 archivo(s)?"]
+    assert sorted(os.listdir(tmp_path / "datos" / "b")) == ["dos_DUPLICATE.txt",
+                                                            "uno_DUPLICATE.txt"]
+    assert [(a, os.path.basename(n)) for a, n in cambios] == [
+        (r.grupos[0][1], "uno_DUPLICATE.txt"), (r.grupos[1][1], "dos_DUPLICATE.txt")]
+    assert pagina.registro.toPlainText().splitlines()[-1] == "2 archivo(s) renombrado(s)"

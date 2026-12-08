@@ -119,7 +119,7 @@ def test_lo_de_otros_req_va_deshabilitado(pagina):
                 if not a.isSeparator() and not a.isEnabled()]
     assert apagadas == [
         "Eliminar informe.txt", "Filtrarlo Archivo comprimido",
-        "Lista de ignorados", "Enviar a Herramienta hash", "Renombrar Archivo"]
+        "Lista de ignorados", "Enviar a Herramienta hash"]           # Renombrar: REQ-016
     zip_ = "Marcar todos los archivos que se encuentran en este archivo Zip"
     assert not _accion(menu, "Marcar", zip_).isEnabled()
     nivel = ("Carpetas superiores", "C:\\m\\")
@@ -130,9 +130,9 @@ def test_lo_de_otros_req_va_deshabilitado(pagina):
             if not a.isSeparator() and not a.isEnabled()] == [
         "2 Seleccionado", "Eliminar 2 Seleccionado", "Lista de ignorados",
         "Enviar a Herramienta hash"]
-    for teclas in ("Del", "F2", "Ctrl+H"):
+    for teclas in ("Del", "Ctrl+H"):
         assert teclas not in pagina.atajos                          # D-04
-    assert "F4" in pagina.atajos                                    # REQ-011
+    assert "F4" in pagina.atajos and "F2" in pagina.atajos          # REQ-011, REQ-016
 
 
 def test_carpetas_superiores_sin_la_propia(pagina):
@@ -313,3 +313,38 @@ def test_ajustes_con_los_dos_sombreados_gana_el_de_grupos(tmp_path):
     pagina = Duplicados(tmp_path)
     assert pagina.sombreado_grupos.isChecked() and not pagina.sombreado_filas.isChecked()
     pagina.deleteLater()
+
+
+def test_f2_renombra_una_fila_y_la_lista_lo_refleja(pagina, monkeypatch):
+    """REQ-016 CAMBIO-02: dialogo con el nombre; pasa por core.acciones."""
+    pedidos, avisos = [], []
+    monkeypatch.setattr(duplicados.acciones, "renombrar_uno",
+                        lambda a, nombre: pedidos.append(nombre) or M + "a\\" + nombre)
+    pagina.pedir_nombre = lambda nombre: (avisos.append(nombre), "celeste.png")[1]
+    _seleccionar(pagina, 0, 1)
+    pagina.atajos["F2"].activated.emit()            # con dos filas, nada
+    assert pedidos == []
+    _seleccionar(pagina, 1)
+    marcado = pagina.modelo.archivo(1)
+    pagina.modelo.conmutar(1)
+    pagina.atajos["F2"].activated.emit()
+    assert avisos == ["azul.png"] and pedidos == ["celeste.png"]
+    assert pagina.modelo.texto(1, duplicados.NOMBRE) == "celeste.png"
+    assert marcado.marcado and pagina.modelo.archivo(1) is marcado     # marcas igual
+    _accion(pagina.menu_de(1), "Renombrar Archivo").trigger()          # el menu, lo mismo
+    assert avisos == ["azul.png", "celeste.png"]
+    assert pedidos == ["celeste.png"]               # el mismo nombre: no se toca nada
+
+
+def test_f2_con_nombre_invalido_avisa(pagina, monkeypatch):
+    def falla(a, nombre):
+        raise OSError("el nombre tiene caracteres no válidos")
+    monkeypatch.setattr(duplicados.acciones, "renombrar_uno", falla)
+    avisos = []
+    pagina._avisar = avisos.append
+    pagina.pedir_nombre = lambda nombre: "a?b.png"
+    _seleccionar(pagina, 1)
+    pagina.renombrar_uno()
+    assert avisos == ["No se pudo renombrar C:\\m\\a\\azul.png: el nombre tiene caracteres "
+                      "no válidos"]
+    assert pagina.modelo.texto(1, duplicados.NOMBRE) == "azul.png"

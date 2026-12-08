@@ -1,8 +1,8 @@
-"""Pagina Eliminar archivo: subpestanas "Eliminar archivos" (REQ-014) y "Mover/Copiar
-archivos" (REQ-015), y el registro.
+"""Pagina Eliminar archivo: subpestanas "Eliminar archivos" (REQ-014), "Mover/Copiar
+archivos" (REQ-015) y "Renombrar archivos" (REQ-016), y el registro.
 
-Que se elimina, mueve o copia y como lo decide core.acciones; aqui se recogen las casillas,
-se pide confirmacion, se lanza el hilo y se pinta el registro. Las otras tres subpestanas van
+Que se elimina, mueve, copia o renombra y como lo decide core.acciones; aqui se recogen las
+casillas, se pide confirmacion, se lanza el hilo y se pinta el registro. Las otras dos van
 visibles y deshabilitadas hasta su REQ (plan DC-10), igual que la ayuda y el archivo de
 eventos (REQ-030).
 """
@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from core import acciones, ajustes, analisis, formato, rutas
@@ -106,6 +106,7 @@ class _Trabajo(QThread):
 
 class Eliminar(QWidget):
     eliminados = Signal(list)       # archivos que ya no estan: la lista los quita
+    renombrados = Signal(list)      # (archivo, ruta nueva): la lista los cambia (REQ-016)
 
     def __init__(self, carpeta_ajustes=None):
         super().__init__()
@@ -145,7 +146,7 @@ class Eliminar(QWidget):
         for i, (texto, nombre_icono) in enumerate(SUBPESTANAS):
             boton = SubpestanaAccion(texto, nombre_icono)
             boton.setChecked(i == 0)
-            boton.setEnabled(i < 2)             # las demas, con su REQ (REQ-016 a REQ-018)
+            boton.setEnabled(i < 3)             # las demas, con su REQ (REQ-017 y REQ-018)
             boton.clicked.connect(lambda _=False, i=i: self.subpaginas.setCurrentIndex(i))
             self.subpestanas.append(boton)
             columna.addWidget(boton)
@@ -196,6 +197,7 @@ class Eliminar(QWidget):
         caja.addStretch()
         self.subpaginas.addWidget(centro)
         self.subpaginas.addWidget(self._subpagina_traslado())
+        self.subpaginas.addWidget(self._subpagina_renombrar())
 
         self.cancelar = QPushButton(icono("x"), "Cancelar")
         self.cancelar.clicked.connect(self._cancelar)
@@ -319,6 +321,53 @@ class Eliminar(QWidget):
         caja.addStretch()
         return pagina
 
+    def _subpagina_renombrar(self):
+        """"Renombrar archivos" como en 10c (REQ-016 CAMBIO-01)."""
+        guardado = acciones.renombrado_de_ajustes(ajustes.leer(self._carpeta).get("renombrar"))
+        self.prefijo = QLineEdit(guardado["prefijo"])
+        self.sufijo = QLineEdit(guardado["sufijo"])
+        campos = QGridLayout()
+        campos.setContentsMargins(8, 8, 0, 0)
+        campos.setHorizontalSpacing(12)
+        campos.setVerticalSpacing(6)
+        for fila, (texto, campo) in enumerate((("Prefijo", self.prefijo),
+                                               ("Sufijo", self.sufijo))):
+            campo.setObjectName("mono")
+            campo.textChanged.connect(self._guardar_renombrado)
+            campos.addWidget(QLabel(texto), fila, 0)
+            campos.addWidget(campo, fila, 1)
+        leyenda = QLabel("/g = Grupo\n/h = Hash")
+        leyenda.setObjectName("mono")
+        campos.addWidget(leyenda, 2, 1)
+        self.proteccion_renombrar = QCheckBox("Protección")
+        self.proteccion_renombrar.setChecked(True)
+        opciones = QVBoxLayout()
+        opciones.setContentsMargins(8, 6, 0, 8)
+        opciones.addWidget(self.proteccion_renombrar)
+        self.renombrar_boton = QPushButton(icono("file-pen"), "Renombrar archivos")
+        self.renombrar_boton.setFixedHeight(tema.PRIMARY_BUTTON_HEIGHT - 2)
+        self.renombrar_boton.clicked.connect(self.renombrar)
+        self.insignia_renombrar = QLabel()
+        self.insignia_renombrar.setObjectName("insigniaRoja")
+        accion = QHBoxLayout()
+        accion.setContentsMargins(8, 8, 0, 8)
+        accion.setSpacing(8)
+        accion.addWidget(self.renombrar_boton)
+        accion.addWidget(self.insignia_renombrar)
+        accion.addStretch()
+
+        pagina = QFrame()
+        pagina.setObjectName("subpagina")
+        caja = QVBoxLayout(pagina)
+        caja.setContentsMargins(4, 4, 8, 4)
+        caja.setSpacing(0)
+        caja.addWidget(Cabecera("Renombrar archivos", "file-pen"))
+        caja.addLayout(campos)
+        caja.addLayout(opciones)
+        caja.addLayout(accion)
+        caja.addStretch()
+        return pagina
+
     # ---- estado ----
 
     def fijar(self, resultado):
@@ -338,8 +387,12 @@ class Eliminar(QWidget):
         con_destino = hay and not trabajando and bool(self.carpeta_destino())
         for boton in (self.comprobar, self.mover, self.copiar):
             boton.setEnabled(con_destino)
+        self.insignia_renombrar.setText(mensaje_de_marcas(r))
+        self.renombrar_boton.setEnabled(hay and not trabajando and bool(
+            self.prefijo.text() or self.sufijo.text()))
         for casilla in (*self.casillas.values(), *self.casillas_traslado.values(),
-                        self.destino, self.subcarpetas):
+                        self.destino, self.subcarpetas, self.prefijo, self.sufijo,
+                        self.proteccion_renombrar):
             casilla.setEnabled(not trabajando)
         self.cancelar.setEnabled(trabajando)
 
@@ -487,6 +540,37 @@ class Eliminar(QWidget):
             return informe.detenido and "La operación se detuvo: %s%s" % (
                 informe.detenido,
                 "\n\nLo movido hasta ese momento ya no está en la lista." if mover else "")
+
+        self._lanzar(accion, al_acabar)
+
+    # ---- renombrar (REQ-016) ----
+
+    def _guardar_renombrado(self):
+        datos = ajustes.leer(self._carpeta)
+        datos["renombrar"] = {"prefijo": self.prefijo.text(), "sufijo": self.sufijo.text()}
+        ajustes.guardar(datos, self._carpeta)
+        self.actualizar()
+
+    def renombrar(self):
+        """"Renombrar archivos" (CAMBIO-01): en su carpeta, con prefijo y sufijo."""
+        prefijo, sufijo = self.prefijo.text(), self.sufijo.text()
+        archivos, conservados = acciones.preparar(self.resultado,
+                                                  self.proteccion_renombrar.isChecked())
+        if not archivos and not conservados:
+            return
+        if not self.confirmar_traslado("¿Renombrar %d archivo(s)?" % len(archivos),
+                                       "Renombrar archivos"):
+            return
+        saltar = self.opciones()["saltar"]
+
+        def accion(registro):
+            return acciones.renombrar(archivos, prefijo, sufijo, saltar, registro,
+                                      self._control, conservados)
+
+        def al_acabar(informe):
+            if informe.renombrados:
+                self.renombrados.emit(informe.renombrados)
+            return informe.detenido and "La operación se detuvo: %s" % informe.detenido
 
         self._lanzar(accion, al_acabar)
 
