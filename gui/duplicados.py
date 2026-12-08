@@ -4,7 +4,8 @@ Las marcas viven en el resultado (core.analisis); aqui solo se pinta y se pide m
 panel del Asistente de Seleccion (REQ-008) esta en gui.asistente y el menu de fila (REQ-009)
 en gui.menu_fila; sus entradas y los atajos llaman a los metodos de Duplicados. Los filtros
 (REQ-010) ocultan filas sin quitarlas del resultado: que filas pasan lo decide core.filtros y
-el menu esta en gui.filtros. Los otros modos de lista y los demas paneles laterales van
+el menu esta en gui.filtros. La busqueda, Previsualizar y el reproductor (REQ-011) estan en
+gui.busqueda, gui.previsualizar y gui.reproductor. Los otros modos de lista y la ayuda van
 deshabilitados hasta su REQ (plan DC-10).
 """
 
@@ -27,11 +28,17 @@ from core.filtros import Filtros, visibles, vista
 from gui import filtros as menu_filtros
 from gui import menu_fila, tema
 from gui.asistente import Asistente
+from gui.busqueda import Busqueda
+from gui.previsualizar import Previsualizar
+from gui.reproductor import Reproductor
 from gui.componentes import icono, imagen
 
 COLUMNAS = ("", "Nombre de archivo", "Ruta", "Unidad", "G", "Tamaño", "Creado", "Modificado",
             "Tipo de Archivo", "Hash")
 CASILLA, NOMBRE, RUTA, UNIDAD, GRUPO, TAMANO, CREADO, MODIFICADO, TIPO, HASH = range(10)
+# el desplegable de la busqueda (17m); "Enlaces" se omite por ahora (D-06)
+BUSCABLES = [(COLUMNAS[c], c) for c in (NOMBRE, RUTA, UNIDAD, TAMANO, CREADO, MODIFICADO, TIPO,
+                                        HASH)]
 SIN_MARCAS = "No hay archivos marcados para eliminar."
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
@@ -53,6 +60,29 @@ def fecha_larga(instante):
 
 def fecha_y_hora(instante):
     return time.strftime("%d-%m-%Y %H:%M:%S", time.localtime(instante))
+
+
+def texto_de(a, columna):
+    """Lo que se lee en esa columna para el archivo: la lista y la busqueda (REQ-011)."""
+    if columna == NOMBRE:
+        return ntpath.basename(a.ruta)
+    if columna == RUTA:
+        return ntpath.dirname(a.ruta).rstrip("\\") + "\\"
+    if columna == UNIDAD:
+        return rutas.unidad(a.ruta)
+    if columna == GRUPO:
+        return str(a.grupo)
+    if columna == TAMANO:
+        return formato.tamano(a.tamano)
+    if columna == CREADO:
+        return fecha_y_hora(a.creado)
+    if columna == MODIFICADO:
+        return fecha_y_hora(a.modificado)
+    if columna == TIPO:
+        return tipo_de_archivo(ntpath.splitext(a.ruta)[1].lower())
+    if columna == HASH:
+        return a.hash
+    return ""
 
 
 class _InfoDeArchivo(ctypes.Structure):
@@ -193,26 +223,7 @@ class Modelo(QAbstractTableModel):
         return tema.BACKGROUND_CONTENT
 
     def texto(self, fila, columna):
-        a = self._filas[fila]
-        if columna == NOMBRE:
-            return ntpath.basename(a.ruta)
-        if columna == RUTA:
-            return ntpath.dirname(a.ruta).rstrip("\\") + "\\"
-        if columna == UNIDAD:
-            return rutas.unidad(a.ruta)
-        if columna == GRUPO:
-            return str(a.grupo)
-        if columna == TAMANO:
-            return formato.tamano(a.tamano)
-        if columna == CREADO:
-            return fecha_y_hora(a.creado)
-        if columna == MODIFICADO:
-            return fecha_y_hora(a.modificado)
-        if columna == TIPO:
-            return tipo_de_archivo(ntpath.splitext(a.ruta)[1].lower())
-        if columna == HASH:
-            return a.hash
-        return ""
+        return texto_de(self._filas[fila], columna)
 
     def casilla(self, fila):
         """"candado", "aspa" o "casilla": lo que se pinta en la primera columna."""
@@ -378,7 +389,7 @@ class Duplicados(QWidget):
         self.lista.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lista.customContextMenuRequested.connect(self._al_pedir_menu)
         self.lista.doubleClicked.connect(lambda i: i.column() != CASILLA and self.abrir())
-        self.atajos = {}                # Supr, F2, F4 y Ctrl+H llegan con su REQ (D-04)
+        self.atajos = {}                # Supr, F2 y Ctrl+H llegan con su REQ (D-04)
         for teclas, hacer in (
                 ("Return", self.abrir), ("Enter", self.abrir),
                 ("Ctrl+Return", self._con_una(self.mostrar_carpeta)),
@@ -387,18 +398,30 @@ class Duplicados(QWidget):
                 ("Ctrl+Shift+Del", self._con_una(self.quitar_arbol)),
                 ("F6", lambda: self.copiar("todo")), ("Ctrl+F6", lambda: self.copiar("ruta")),
                 ("Shift+F6", lambda: self.copiar("nombre")), ("F5", self.actualizar_lista),
-                ("Ctrl+P", self.propiedades)):
+                ("Ctrl+P", self.propiedades), ("F4", lambda: self.abrir_previsualizar(True))):
             atajo = QShortcut(QKeySequence(teclas), self.lista)
             atajo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             atajo.activated.connect(hacer)
             self.atajos[teclas] = atajo
 
+        self.busqueda = Busqueda(self, BUSCABLES)
+        self.busqueda.cerrado.connect(lambda: self.abrir_busqueda(False))
+        self.busqueda.hide()
+        self.reproductor = Reproductor()
+        self.reproductor.cerrado.connect(lambda: self.abrir_reproductor(False))
+        self.reproductor.ampliado.connect(self._ampliar_reproductor)
+        self.reproductor.hide()
+        self.derecha = QVBoxLayout()
+        self.derecha.setSpacing(4)
+        self.derecha.addWidget(self.busqueda)
+        self.derecha.addWidget(self.lista, 1)
+        self.derecha.addWidget(self.reproductor)
         centro = QHBoxLayout()
         centro.setContentsMargins(4, 0, 4, 0)
         centro.setSpacing(8)
         centro.addLayout(self._columna_de_iconos())
         centro.addWidget(self.panel)
-        centro.addWidget(self.lista, 1)
+        centro.addLayout(self.derecha, 1)
         pagina = QVBoxLayout(self)
         pagina.setContentsMargins(0, 6, 0, 0)
         pagina.setSpacing(6)
@@ -421,12 +444,21 @@ class Duplicados(QWidget):
         self._abrir_asistente(datos.get("asistente_abierto") is not False, recordar=False)
         for boton in (self.asistente, self.laterales[0]):
             boton.clicked.connect(self._abrir_asistente)
+        guardadas = datos.get("previsualizar")
+        self.previa = Previsualizar(self, guardadas if isinstance(guardadas, dict) else {})
+        self.previa.cerrada.connect(lambda: self.abrir_previsualizar(False))
+        self.previa.casillas_cambiadas.connect(self._guardar_casillas)
+        self.modelo.marcas.connect(self.previa.refrescar_marcas)
+        self.laterales[1].clicked.connect(self.abrir_previsualizar)
+        self.laterales[2].clicked.connect(self.abrir_reproductor)
+        self.laterales[3].clicked.connect(self.abrir_busqueda)
         self.fijar(None)
 
     def fijar(self, resultado):
         """El resultado del ultimo analisis (None si no hay): reemplaza la lista y quita los
         filtros; "Mostrar todos los archivos..." es un modo y se queda."""
         self.filtrado = Filtros(grupos_enteros=self.filtrado.grupos_enteros)
+        self.previa.olvidar()
         self.modelo.fijar(resultado)
         self.barra.fijar(resultado)
         self.panel.fijar(resultado)
@@ -511,7 +543,7 @@ class Duplicados(QWidget):
             if nombre:
                 boton.setIcon(icono(nombre, tema.TEXT_SECONDARY, 28))
                 boton.setIconSize(QSize(28, 28))
-            boton.setEnabled(nombre == "user-search")
+            boton.setEnabled(nombre is not None)       # la ayuda no tiene REQ
             boton.setCheckable(True)
             self.laterales.append(boton)
             columna.addWidget(boton)
@@ -742,6 +774,7 @@ class Duplicados(QWidget):
         self.filtradas.texto.setText("%d filtrados" % n)
         self.barra.fijar_filtrados(n if activo else None)
         self.panel.mostrar_filtrado(activo)
+        self.busqueda.actualizar()
 
     def _ambito(self):
         """Sobre que opera el Asistente: con filtro, solo las filas a la vista (D-03)."""
@@ -764,6 +797,103 @@ class Duplicados(QWidget):
 
     def _al_seleccionar(self, *_):
         self.barra.fijar_seleccion(len(self.lista.selectionModel().selectedRows()))
+        if self.previa.isVisible():
+            self.previa.mostrar(self.actual())
+
+    # ---- paneles (REQ-011) ----
+
+    def texto_de(self, archivo, columna):
+        return texto_de(archivo, columna)
+
+    def grupos_a_la_vista(self):
+        """Los archivos de la lista, en grupos y en su orden."""
+        grupos = []
+        for a in self.modelo.filas():
+            if grupos and grupos[-1][0].grupo == a.grupo:
+                grupos[-1].append(a)
+            else:
+                grupos.append([a])
+        return grupos
+
+    def seleccionar_fila(self, fila):
+        indice = self.modelo.index(fila, NOMBRE)
+        self.lista.selectionModel().setCurrentIndex(
+            indice, QItemSelectionModel.SelectionFlag.ClearAndSelect
+            | QItemSelectionModel.SelectionFlag.Rows)
+        self.lista.scrollTo(indice)
+
+    def seleccionar_archivo(self, archivo):
+        filas = self.modelo.filas()
+        fila = next((i for i, a in enumerate(filas) if a is archivo), None)
+        if fila is not None:
+            self.seleccionar_fila(fila)
+
+    def marcar_archivo(self, archivo, valor):
+        """Desde Previsualizar; el resultado decide si se puede (protegidos)."""
+        self.modelo.resultado.marcar(archivo, valor)
+        self.modelo.marcas_cambiadas()
+
+    def filtrar_texto(self, texto, ids):
+        """"Usar como filtro": conserva la seleccion que siga a la vista (SPEC 12.16)."""
+        elegidos, actual = self.seleccionados(), self.actual()
+        self.filtrado.texto = (texto, ids)
+        self.aplicar_filtros()
+        filas = {id(a): i for i, a in enumerate(self.modelo.filas())}
+        marcas = self.lista.selectionModel()
+        for a in elegidos:
+            if id(a) in filas:
+                marcas.select(self.modelo.index(filas[id(a)], NOMBRE),
+                              QItemSelectionModel.SelectionFlag.Select
+                              | QItemSelectionModel.SelectionFlag.Rows)
+        if actual is not None and id(actual) in filas:
+            marcas.setCurrentIndex(self.modelo.index(filas[id(actual)], NOMBRE),
+                                   QItemSelectionModel.SelectionFlag.NoUpdate)
+
+    def abrir_busqueda(self, abierto):
+        self.busqueda.setVisible(abierto)
+        self.laterales[3].setChecked(abierto)
+        if abierto:
+            self.busqueda.campo.setFocus()
+
+    def abrir_previsualizar(self, abierto):
+        """Previsualizar y el reproductor son excluyentes (20r)."""
+        if abierto:
+            self.abrir_reproductor(False)
+        self.laterales[1].setChecked(abierto)
+        self.lista.setProperty("previa", abierto)        # otro amarillo para la seleccion (17g)
+        self.lista.style().unpolish(self.lista)
+        self.lista.style().polish(self.lista)
+        if abierto:
+            self.previa.mostrar(self.actual())
+            self.previa.show()
+            self.previa.raise_()
+        elif self.previa.isVisible():
+            self.previa.hide()
+
+    def abrir_reproductor(self, abierto):
+        if abierto:
+            self.abrir_previsualizar(False)
+        elif self.reproductor.flotante():
+            self._ampliar_reproductor(False)
+        self.laterales[2].setChecked(abierto)
+        self.reproductor.setVisible(abierto)
+
+    def _ampliar_reproductor(self, flotante):
+        """"Ampliar" saca la franja a una ventana; "contraer" la devuelve (20j)."""
+        visible = not self.reproductor.isHidden()
+        if flotante:
+            self.derecha.removeWidget(self.reproductor)
+            self.reproductor.setParent(self, Qt.WindowType.Window)
+        else:
+            self.reproductor.setParent(self, Qt.WindowType.Widget)
+            self.derecha.addWidget(self.reproductor)
+        self.reproductor.como_ventana(flotante)
+        self.reproductor.setVisible(visible)
+
+    def _guardar_casillas(self, valores):
+        datos = ajustes.leer(self._carpeta)
+        datos["previsualizar"] = valores
+        ajustes.guardar(datos, self._carpeta)
 
     def _aplicar_sombreados(self):
         self.modelo.fijar_sombreados(self.sombreado_filas.isChecked(),

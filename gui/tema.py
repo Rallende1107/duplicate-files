@@ -36,6 +36,9 @@ STATE_METER_CRITICAL = "#FF6347"    # tambien el rotulo de la lista de rutas vac
 STATE_METER_TRACK = "#E6E6E6"       # tambien la pista de la barra de fase
 STATE_PROGRESS_DONE = "#80C5C5"     # barra de fase terminada
 STATE_CANCELLED = "#FF6347"         # cabecera de un analisis cancelado (SPEC 12.10)
+STATE_SELECTED_INACTIVE = "#EEEE00"  # fila seleccionada con Previsualizar delante (17g)
+STATE_SEARCH_FINISHED = "#FF6347"   # "Finalizado, no se han encontrado más." (20b)
+STATE_EXTENSION_BADGE = "#FF6347"   # insignia de extension en Previsualizar (17g, 20o)
 # color.text
 TEXT_PRIMARY = "#000000"
 TEXT_SECONDARY = "#696969"          # tambien iconos de boton (REQ-002 D-04)
@@ -269,6 +272,40 @@ BarraEstado #insignia {{
     background: {STATE_SUCCESS_BADGE}; border-radius: {RADIUS_BUTTON}px;
 }}
 BarraEstado #insignia QLabel {{ color: {TEXT_SECONDARY}; }}
+Duplicados QTableView[previa="true"] {{
+    selection-background-color: {STATE_SELECTED_INACTIVE};
+}}
+Busqueda #finalizado {{
+    background: {STATE_SEARCH_FINISHED}; color: {TEXT_ON_BRAND}; font-weight: bold;
+    padding: 1px 4px;
+}}
+Busqueda #cerrarPanel, Reproductor #control {{
+    min-width: {alto_boton}px; max-width: {alto_boton}px; padding: 0;
+}}
+Reproductor {{ border-top: 2px solid {BORDER_CONTROL}; background: {BACKGROUND_CONTENT}; }}
+Reproductor #pantalla {{ background: {BACKGROUND_CONTENT}; border: 1px solid {BORDER_BUTTON}; }}
+Previsualizar #nombrePrevia {{
+    font-family: "{FONT_MONOSPACE}"; font-weight: bold; font-size: {FONT_TAB_TITLE}px;
+}}
+Previsualizar #rutaPrevia, Previsualizar #monoGrande {{
+    font-family: "{FONT_MONOSPACE}"; font-size: {FONT_TAB_TITLE}px;
+}}
+Previsualizar #mono {{ font-family: "{FONT_MONOSPACE}"; }}
+Previsualizar #insignia {{
+    background: {STATE_EXTENSION_BADGE}; color: {TEXT_ON_BRAND}; padding: 0 3px;
+}}
+Previsualizar #grupoPrevia {{ background: {BRAND_PRIMARY}; border-radius: {RADIUS_SECTION_HEADER}px; }}
+Previsualizar #grupoPrevia QLabel {{
+    color: {TEXT_ON_BRAND}; font-weight: bold; font-size: {FONT_SECTION_HEADER}px;
+}}
+Previsualizar #flechaGrupo {{
+    min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; padding: 0;
+}}
+Previsualizar #miniatura {{ background: {BACKGROUND_PANEL_MUTED}; }}
+Previsualizar #miniatura[actual="true"] {{ background: {STATE_ACTIVE}; }}
+Previsualizar #lienzoPrevia, Previsualizar #miniaturas {{ border: none; }}
+Previsualizar #etiquetas {{ border: none; border-left: 1px solid {BORDER_BUTTON}; }}
+#casillaPrevia {{ border: none; padding: 0; background: transparent; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 

@@ -43,6 +43,7 @@ class Filtros:
     ruta: tuple = None                  # (carpeta, con subcarpetas)
     grupo: int = None
     tipo: str = None                    # extension con punto, en minusculas
+    texto: tuple = None                 # "Usar como filtro" (REQ-011): (texto, id() que coinciden)
     grupos_enteros: bool = False        # "Mostrar todos los archivos de los grupos filtrados"
 
     def activos(self):
@@ -76,7 +77,16 @@ def _pasa(f, a, grupo):
         f.ruta is None or rutas.dentro(a.ruta, f.ruta[0], f.ruta[1]),
         f.grupo is None or a.grupo == f.grupo,
         f.tipo is None or ntpath.splitext(nombre)[1] == f.tipo,
+        f.texto is None or id(a) in f.texto[1],
     ))
+
+
+def coincide(texto, buscado, mayusculas=False, completa=False):
+    """La busqueda del panel (REQ-011, SPEC 12.16): por defecto dentro del texto y sin
+    distinguir mayusculas; "completa" exige la columna entera."""
+    if not mayusculas:
+        texto, buscado = texto.casefold(), buscado.casefold()
+    return texto == buscado if completa else buscado in texto
 
 
 def visibles(resultado, f):

@@ -118,7 +118,7 @@ def test_lo_de_otros_req_va_deshabilitado(pagina):
     apagadas = [a.text().split("\t")[0] for a in menu.actions()
                 if not a.isSeparator() and not a.isEnabled()]
     assert apagadas == [
-        "Previsualizar", "Eliminar informe.txt", "Filtrarlo Archivo comprimido",
+        "Eliminar informe.txt", "Filtrarlo Archivo comprimido",
         "Lista de ignorados", "Enviar a Herramienta hash", "Renombrar Archivo"]
     zip_ = "Marcar todos los archivos que se encuentran en este archivo Zip"
     assert not _accion(menu, "Marcar", zip_).isEnabled()
@@ -130,8 +130,9 @@ def test_lo_de_otros_req_va_deshabilitado(pagina):
             if not a.isSeparator() and not a.isEnabled()] == [
         "2 Seleccionado", "Eliminar 2 Seleccionado", "Lista de ignorados",
         "Enviar a Herramienta hash"]
-    for teclas in ("Del", "F2", "F4", "Ctrl+H"):
+    for teclas in ("Del", "F2", "Ctrl+H"):
         assert teclas not in pagina.atajos                          # D-04
+    assert "F4" in pagina.atajos                                    # REQ-011
 
 
 def test_carpetas_superiores_sin_la_propia(pagina):

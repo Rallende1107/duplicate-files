@@ -151,4 +151,4 @@ def test_controles_de_reqs_posteriores_van_deshabilitados(pagina):
     assert pagina.asistente.isEnabled() and pagina.filtros.isEnabled()  # REQ-008, REQ-010
     assert [m.isEnabled() for m in pagina.modos] == [True, False, False]
     assert pagina.modos[0].isChecked()
-    assert [boton.isEnabled() for boton in pagina.laterales] == [True] + [False] * 4
+    assert [boton.isEnabled() for boton in pagina.laterales] == [True] * 4 + [False]  # REQ-011

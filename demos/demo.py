@@ -140,6 +140,65 @@ def filtros(ventana):
     boton.menu().popup(boton.mapToGlobal(boton.rect().bottomLeft()))
 
 
+def _muestra_f3(ventana):
+    """Como la muestra de SPEC 12.16: imagenes, textos y un audio en dos carpetas."""
+    from PySide6.QtGui import QColor, QImage, QPainter as Pintor
+    ventana._temporal = tempfile.TemporaryDirectory()
+    raiz = Path(ventana._temporal.name) / "muestra"
+    rojo = QImage(320, 200, QImage.Format.Format_RGB32)
+    rojo.fill(QColor("white"))
+    p = Pintor(rojo)
+    p.fillRect(0, 0, 320, 90, QColor("red"))
+    p.fillRect(0, 110, 320, 90, QColor("red"))
+    p.end()
+    azul = QImage(320, 200, QImage.Format.Format_RGB32)
+    azul.fill(QColor("steelblue"))
+    for carpeta in ("a", "b", "b/nivel2"):
+        (raiz / carpeta).mkdir(parents=True)
+        (raiz / carpeta / "notas.txt").write_text("notas de la muestra\n" * 20)
+        rojo.save(str(raiz / carpeta / "rojo.png"))
+    for carpeta in ("a", "b"):
+        azul.save(str(raiz / carpeta / "azul.jpg"))
+        (raiz / carpeta / "informe.txt").write_text("informe\n" * 80)
+        (raiz / carpeta / "tono.wav").write_bytes(b"RIFF" + bytes(16000))
+    ventana.ubicacion.anadir(raiz)
+    ventana.buscando.analizar()
+    while ventana.buscando.estado:
+        QApplication.processEvents()
+    ventana.pestanas["archivos"].click()
+    QApplication.processEvents()
+    return ventana.duplicados
+
+
+def busqueda(ventana):
+    """Como 20b: "notas" buscado hasta el final, con el aviso en rojo."""
+    pagina = _muestra_f3(ventana)
+    pagina.laterales[3].click()
+    pagina.busqueda.campo.setEditText("notas")
+    pagina.busqueda.buscar.click()
+    for _ in range(3):
+        pagina.busqueda.siguiente.click()
+
+
+def previsualizar_(ventana):
+    """Como 17g y 20o: Previsualizar sobre rojo.png, con etiquetas."""
+    pagina = _muestra_f3(ventana)
+    fila = next(f for f in range(pagina.modelo.rowCount())
+                if pagina.modelo.archivo(f).ruta.endswith("rojo.png"))
+    pagina.lista.selectRow(fila)
+    pagina.laterales[1].click()
+    pagina.previa.casillas["etiquetas"].setChecked(True)
+
+
+def reproductor(ventana):
+    """Como 17k: la franja bajo la lista con un audio seleccionado."""
+    pagina = _muestra_f3(ventana)
+    fila = next(f for f in range(pagina.modelo.rowCount())
+                if pagina.modelo.archivo(f).ruta.endswith(".wav"))
+    pagina.lista.selectRow(fila)
+    pagina.laterales[2].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -153,6 +212,9 @@ DEMOS = {
     18: ("asistente-de-seleccion", asistente),
     19: ("menu-de-fila", menu_de_fila),
     20: ("filtros", filtros),
+    21: ("busqueda", busqueda),
+    22: ("previsualizar", previsualizar_),
+    23: ("reproductor", reproductor),
 }
 
 
@@ -182,10 +244,12 @@ def main():
             destino.mkdir(exist_ok=True)
             archivo = destino / ("%d-%s.png" % (a.n, nombre))
             foto = ventana.grab()
-            for menu in app.topLevelWidgets():
-                if isinstance(menu, QMenu) and menu.isVisible():
+            for menu in app.topLevelWidgets():         # menus y ventanas propias (Previsualizar)
+                if menu is not ventana and menu.isVisible() and (
+                        isinstance(menu, QMenu) or menu.parent() is not None):
                     pintor = QPainter(foto)
-                    pintor.drawPixmap(ventana.mapFromGlobal(menu.pos()), menu.grab())
+                    pintor.drawPixmap(ventana.mapFromGlobal(menu.geometry().topLeft()),
+                                      menu.grab())
                     pintor.end()
             if not foto.save(str(archivo)):
                 sys.exit("No se pudo guardar " + str(archivo))
