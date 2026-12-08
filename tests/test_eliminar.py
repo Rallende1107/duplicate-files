@@ -73,7 +73,8 @@ def test_las_otras_subpestanas_van_deshabilitadas(pagina):
     assert pagina.subpestanas[0].isChecked() and pagina.subpestanas[0].isEnabled()
     assert pagina.subpestanas[1].isEnabled()            # REQ-015
     assert pagina.subpestanas[2].isEnabled()            # REQ-016
-    assert not any(b.isEnabled() for b in pagina.subpestanas[3:])
+    assert pagina.subpestanas[3].isEnabled()            # REQ-017
+    assert not pagina.subpestanas[4].isEnabled()
     pagina.subpestanas[1].click()
     assert pagina.subpaginas.currentIndex() == 1
     pagina.subpestanas[2].click()
@@ -283,3 +284,46 @@ def test_el_resultado_refleja_los_nombres_nuevos(pagina, tmp_path):
     assert [(a, os.path.basename(n)) for a, n in cambios] == [
         (r.grupos[0][1], "uno_DUPLICATE.txt"), (r.grupos[1][1], "dos_DUPLICATE.txt")]
     assert pagina.registro.toPlainText().splitlines()[-1] == "2 archivo(s) renombrado(s)"
+
+
+# ---- Vincular archivos (REQ-017) ----
+
+def test_vincular_como_10d(pagina, tmp_path):
+    assert pagina.subpestanas[3].isEnabled()
+    pagina.subpestanas[3].click()
+    assert pagina.subpaginas.currentIndex() == 3
+    assert pagina.proteccion_vincular.isChecked()
+    assert [b.text() for b in pagina.botones_vincular.values()] == [
+        "Crear atajos de Windows", "Crear enlaces simbólicos", "Crear Enlace(s)"]
+    assert not any(b.isEnabled() for b in pagina.botones_vincular.values())     # sin marcas
+    pagina.fijar(_marcado(tmp_path))
+    assert all(b.isEnabled() for b in pagina.botones_vincular.values())
+
+
+def test_vincular_sustituye_y_quita_de_la_lista(pagina, tmp_path):
+    r = _marcado(tmp_path)
+    pagina.fijar(r)
+    pagina.casillas["papelera"].setChecked(False)       # nunca la Papelera real en tests
+    pagina.casillas["shell"].setChecked(False)
+    preguntas, quitados = [], []
+    pagina.confirmar_traslado = lambda pregunta, titulo: preguntas.append(pregunta) or True
+    pagina.eliminados.connect(lambda archivos: quitados.extend(archivos))
+    pagina.botones_vincular["duro"].click()
+    pagina.esperar()
+    assert preguntas == ["¿Sustituir 2 archivo(s) por enlaces?"]
+    assert [a.ruta for a in quitados] == [g[1].ruta for g in r.grupos]
+    assert os.path.samefile(r.grupos[0][0].ruta, r.grupos[0][1].ruta)
+    assert pagina.registro.toPlainText().splitlines()[-1] == (
+        "2 archivo(s) sustituido(s) por enlaces")
+
+
+def test_sin_permiso_de_simbolicos_avisa_y_no_pregunta(pagina, tmp_path, monkeypatch):
+    r = _marcado(tmp_path)
+    pagina.fijar(r)
+    monkeypatch.setattr(eliminar.acciones, "simbolicos_permitidos", lambda: False)
+    avisos, preguntas = [], []
+    pagina.avisar = avisos.append
+    pagina.confirmar_traslado = lambda *a: preguntas.append(a) or True
+    pagina.botones_vincular["simbolico"].click()
+    assert avisos == [eliminar.acciones.SIN_SIMBOLICOS] and not preguntas
+    assert sorted(os.listdir(tmp_path / "datos" / "b")) == ["dos.txt", "uno.txt"]

@@ -1,10 +1,11 @@
 """Pagina Eliminar archivo: subpestanas "Eliminar archivos" (REQ-014), "Mover/Copiar
-archivos" (REQ-015) y "Renombrar archivos" (REQ-016), y el registro.
+archivos" (REQ-015), "Renombrar archivos" (REQ-016) y "Vincular archivos" (REQ-017), y el
+registro.
 
-Que se elimina, mueve, copia o renombra y como lo decide core.acciones; aqui se recogen las
-casillas, se pide confirmacion, se lanza el hilo y se pinta el registro. Las otras dos van
-visibles y deshabilitadas hasta su REQ (plan DC-10), igual que la ayuda y el archivo de
-eventos (REQ-030).
+Que se elimina, mueve, copia, renombra o vincula y como lo decide core.acciones; aqui se
+recogen las casillas, se pide confirmacion, se lanza el hilo y se pinta el registro.
+"Exportar" va visible y deshabilitada hasta su REQ (plan DC-10), igual que la ayuda y el
+archivo de eventos (REQ-030).
 """
 
 import ntpath
@@ -41,6 +42,17 @@ SUBCARPETAS = ((acciones.PLANO,
                 "No crear subcarpetas: mover o copiar todos los archivos a la misma carpeta"),
                (acciones.ESTRUCTURA,       # supuesto (REQ-015 D-01)
                 "Recrear la estructura de carpetas desde la ruta de búsqueda"))
+# "Vincular archivos" (10d)
+TEXTO_VINCULAR = ("Este proceso eliminará los archivos marcados y los sustituirá por un archivo "
+                  "vinculado o un acceso directo. Este archivo se vinculará al primer archivo "
+                  "adecuado no marcado de cada grupo.")
+BLOQUES_VINCULAR = (
+    (acciones.ATAJO, "Crear atajos de Windows", "file-plus", ""),
+    (acciones.SIMBOLICO, "Crear enlaces simbólicos", "link",
+     "Solo unidades NTFS (Windows). Puede vincular entre volúmenes (solo enlaces no "
+     "relativos). Requiere derechos de administrador."),
+    (acciones.DURO, "Crear Enlace(s)", "link",
+     "Sistemas de archivos NTFS solamente. Los Enlace(s) no pueden abarcar volúmenes."))
 
 
 def textos_de_confirmacion(n, bytes_, papelera):
@@ -146,7 +158,7 @@ class Eliminar(QWidget):
         for i, (texto, nombre_icono) in enumerate(SUBPESTANAS):
             boton = SubpestanaAccion(texto, nombre_icono)
             boton.setChecked(i == 0)
-            boton.setEnabled(i < 3)             # las demas, con su REQ (REQ-017 y REQ-018)
+            boton.setEnabled(i < 4)             # "Exportar", con su REQ (REQ-018)
             boton.clicked.connect(lambda _=False, i=i: self.subpaginas.setCurrentIndex(i))
             self.subpestanas.append(boton)
             columna.addWidget(boton)
@@ -198,6 +210,7 @@ class Eliminar(QWidget):
         self.subpaginas.addWidget(centro)
         self.subpaginas.addWidget(self._subpagina_traslado())
         self.subpaginas.addWidget(self._subpagina_renombrar())
+        self.subpaginas.addWidget(self._subpagina_vincular())
 
         self.cancelar = QPushButton(icono("x"), "Cancelar")
         self.cancelar.clicked.connect(self._cancelar)
@@ -368,6 +381,61 @@ class Eliminar(QWidget):
         caja.addStretch()
         return pagina
 
+    def _subpagina_vincular(self):
+        """"Vincular archivos" como en 10d (REQ-017 CAMBIO-01)."""
+        ayuda = QLabel()
+        ayuda.setPixmap(imagen("info", tema.TEXT_SECONDARY, 18))
+        texto = QLabel(TEXTO_VINCULAR)
+        texto.setWordWrap(True)
+        fila_texto = QHBoxLayout()
+        fila_texto.setContentsMargins(8, 8, 0, 4)
+        fila_texto.setSpacing(8)
+        fila_texto.addWidget(ayuda, 0, Qt.AlignmentFlag.AlignTop)
+        fila_texto.addWidget(texto, 1)
+        self.proteccion_vincular = QCheckBox("Protección")
+        self.proteccion_vincular.setChecked(True)
+        opciones = QVBoxLayout()
+        opciones.setContentsMargins(8, 6, 0, 4)
+        opciones.addWidget(self.proteccion_vincular)
+
+        pagina = QFrame()
+        pagina.setObjectName("subpagina")
+        caja = QVBoxLayout(pagina)
+        caja.setContentsMargins(4, 4, 8, 4)
+        caja.setSpacing(0)
+        caja.addWidget(Cabecera("Vincular archivos", "link"))
+        caja.addLayout(fila_texto)
+        caja.addLayout(opciones)
+        self.botones_vincular = {}
+        for tipo, titulo, nombre_icono, nota in BLOQUES_VINCULAR:
+            dibujo = QLabel()
+            dibujo.setPixmap(imagen(nombre_icono, tema.TEXT_SECONDARY, 22))
+            rotulo = QLabel(titulo)
+            rotulo.setObjectName("tituloBloque")
+            fila = QHBoxLayout()
+            fila.setContentsMargins(4, 10, 0, 4)
+            fila.setSpacing(8)
+            fila.addWidget(dibujo)
+            fila.addWidget(rotulo)
+            fila.addStretch()
+            caja.addLayout(fila)
+            if nota:
+                etiqueta = QLabel(nota)
+                etiqueta.setObjectName("nota")
+                etiqueta.setWordWrap(True)
+                caja.addWidget(etiqueta)
+            boton = QPushButton(icono(nombre_icono), titulo)
+            boton.setFixedHeight(tema.PRIMARY_BUTTON_HEIGHT - 2)
+            boton.clicked.connect(lambda _=False, t=tipo: self.vincular(t))
+            self.botones_vincular[tipo] = boton
+            fila_boton = QHBoxLayout()
+            fila_boton.setContentsMargins(8, 4, 0, 4)
+            fila_boton.addWidget(boton)
+            fila_boton.addStretch()
+            caja.addLayout(fila_boton)
+        caja.addStretch()
+        return pagina
+
     # ---- estado ----
 
     def fijar(self, resultado):
@@ -390,9 +458,11 @@ class Eliminar(QWidget):
         self.insignia_renombrar.setText(mensaje_de_marcas(r))
         self.renombrar_boton.setEnabled(hay and not trabajando and bool(
             self.prefijo.text() or self.sufijo.text()))
+        for boton in self.botones_vincular.values():
+            boton.setEnabled(hay and not trabajando)
         for casilla in (*self.casillas.values(), *self.casillas_traslado.values(),
                         self.destino, self.subcarpetas, self.prefijo, self.sufijo,
-                        self.proteccion_renombrar):
+                        self.proteccion_renombrar, self.proteccion_vincular):
             casilla.setEnabled(not trabajando)
         self.cancelar.setEnabled(trabajando)
 
@@ -571,6 +641,36 @@ class Eliminar(QWidget):
             if informe.renombrados:
                 self.renombrados.emit(informe.renombrados)
             return informe.detenido and "La operación se detuvo: %s" % informe.detenido
+
+        self._lanzar(accion, al_acabar)
+
+    # ---- vincular (REQ-017) ----
+
+    def vincular(self, tipo):
+        """Sustituir los marcados por atajos o enlaces (CAMBIO-02)."""
+        archivos, conservados = acciones.preparar(self.resultado,
+                                                  self.proteccion_vincular.isChecked())
+        if not archivos and not conservados:
+            return
+        if tipo == acciones.SIMBOLICO and not acciones.simbolicos_permitidos():
+            self.avisar(acciones.SIN_SIMBOLICOS)        # D-02: no se toca nada
+            return
+        if not self.confirmar_traslado("¿Sustituir %d archivo(s) por %s?" % (
+                len(archivos), acciones.NOMBRES_DE_VINCULO[tipo]), "Vincular archivos"):
+            return
+        opciones = self.opciones()
+        resultado = self.resultado
+
+        def accion(registro):
+            return acciones.vincular(resultado, archivos, tipo, opciones, registro,
+                                     self._control, conservados)
+
+        def al_acabar(informe):
+            if informe.hechos:
+                self.eliminados.emit(informe.hechos)
+            return informe.detenido and (
+                "La operación se detuvo: %s\n\nLo sustituido hasta ese momento ya no está "
+                "en la lista." % informe.detenido)
 
         self._lanzar(accion, al_acabar)
 

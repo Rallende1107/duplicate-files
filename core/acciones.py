@@ -1,5 +1,5 @@
-"""Acciones sobre los archivos marcados: el unico punto que borra, mueve, copia o renombra
-en disco.
+"""Acciones sobre los archivos marcados: el unico punto que borra, mueve, copia, renombra o
+vincula en disco.
 
 Que se elimina lo decide `preparar` (protegidos fuera; con "Proteccion", nunca un grupo
 entero, REQ-014 D-02). `eliminar` y `trasladar` corren en un hilo de trabajo: no tocan el
@@ -16,6 +16,8 @@ import ctypes
 import ntpath
 import os
 import shutil
+import subprocess
+import tempfile
 from ctypes import wintypes
 from dataclasses import dataclass, field
 
@@ -348,6 +350,141 @@ def renombrar_uno(archivo, nombre):
     if nueva != archivo.ruta:
         os.rename(archivo.ruta, nueva)
     return nueva
+
+
+# ---- vincular (REQ-017) ----
+
+ATAJO, SIMBOLICO, DURO = "atajo", "simbolico", "duro"
+NOMBRES_DE_VINCULO = {ATAJO: "atajos", SIMBOLICO: "enlaces simbólicos", DURO: "enlaces"}
+SIN_SIMBOLICOS = ("No se pueden crear enlaces simbólicos: hace falta ejecutar como "
+                  "administrador o activar el Modo de desarrollador de Windows.")
+
+
+def simbolicos_permitidos():
+    """D-02: se prueba a crear un enlace simbolico en una carpeta temporal."""
+    with tempfile.TemporaryDirectory() as carpeta:
+        try:
+            os.symlink(ntpath.join(carpeta, "a"), ntpath.join(carpeta, "b"))
+        except OSError:
+            return False
+    return True
+
+
+def nombre_de_vinculo(ruta, tipo):
+    """D-03: el acceso directo es foto.png.lnk; los enlaces conservan el nombre."""
+    return ruta + ".lnk" if tipo == ATAJO else ruta
+
+
+def _mismo_volumen(a, b):
+    return os.stat(a).st_dev == os.stat(b).st_dev
+
+
+def destino_de_vinculo(archivo, quedan, tipo):
+    """El primer archivo del grupo que no se sustituye, en el orden de la lista, que existe
+    y, para enlaces duros, esta en el mismo volumen; o None."""
+    for otro in quedan:
+        if not os.path.isfile(otro.ruta):
+            continue
+        if tipo == DURO and not _mismo_volumen(otro.ruta, archivo.ruta):
+            continue
+        return otro.ruta
+    return None
+
+
+def vincular(resultado, archivos, tipo, opciones, registro=None, control=None, conservados=(),
+             crear=None, borrar=None, probar=None):
+    """Sustituye `archivos` (de `preparar`) por un vinculo de `tipo`; devuelve el Informe.
+
+    Por archivo (D-01): renombrar el original a un nombre temporal, crear el vinculo con su
+    nombre y mandar el original a donde va en "Eliminar archivos" (`opciones` de esa
+    subpestana). Si algo falla, el original vuelve a su nombre y es un archivo problematico.
+    Lo sustituido va en `informe.hechos`. `crear(tipo, destino, vinculo)`, `borrar` y
+    `probar` se cambian en los tests.
+    """
+    registro = registro or (lambda texto: None)
+    crear = crear or crear_vinculo
+    borrar = borrar or borrar_en_windows
+    probar = probar or simbolicos_permitidos
+    informe = Informe()
+    if tipo == SIMBOLICO and archivos and not probar():
+        informe.detenido = SIN_SIMBOLICOS
+        registro("Error: %s" % SIN_SIMBOLICOS)
+        return informe
+    sustituir = {id(a) for a in archivos}
+    quedan = {}
+    for grupo in resultado.grupos if resultado else ():
+        resto = [a for a in grupo if id(a) not in sustituir]
+        for a in grupo:
+            quedan[id(a)] = resto
+    for a in conservados:
+        registro("Conservado por Protección: %s" % a.ruta)
+    for a in archivos:
+        if control is not None and control.cancelado:
+            informe.cancelado = True
+            registro("Cancelado por el usuario.")
+            break
+        destino = destino_de_vinculo(a, quedan.get(id(a), ()), tipo)
+        if destino is None:
+            informe.saltados.append((a.ruta, "sin archivo adecuado al que vincular"))
+            registro("Saltado: %s (sin archivo adecuado al que vincular)" % a.ruta)
+            continue
+        try:
+            _sin_cambios(a)
+            _sustituir(a.ruta, destino, tipo, opciones, crear, borrar)
+        except OSError as e:
+            motivo = _motivo(e)
+            if not opciones["saltar"]:
+                informe.detenido = motivo
+                registro("Error: %s (%s). Operación detenida." % (a.ruta, motivo))
+                break
+            informe.saltados.append((a.ruta, motivo))
+            registro("Saltado: %s (%s)" % (a.ruta, motivo))
+            continue
+        informe.hechos.append(a)
+        registro("Vinculado: %s a %s" % (nombre_de_vinculo(a.ruta, tipo), destino))
+    registro("%d archivo(s) sustituido(s) por %s" % (len(informe.hechos),
+                                                    NOMBRES_DE_VINCULO[tipo]))
+    return informe
+
+
+def _sustituir(ruta, destino, tipo, opciones, crear, borrar):
+    """Renombrar a temporal, crear el vinculo y borrar el original; si falla, deshacer."""
+    vinculo = nombre_de_vinculo(ruta, tipo)
+    if tipo == ATAJO and os.path.lexists(vinculo):
+        raise OSError("ya existe un archivo con ese nombre")
+    temporal = ruta + ".vinculando"
+    if os.path.lexists(temporal):
+        raise OSError("ya existe %s" % ntpath.basename(temporal))
+    os.rename(ruta, temporal)
+    try:
+        crear(tipo, destino, vinculo)
+    except OSError:
+        os.rename(temporal, ruta)
+        raise
+    try:
+        borrar(temporal, opciones["papelera"], opciones["shell"])
+    except OSError:
+        os.remove(vinculo)
+        os.rename(temporal, ruta)
+        raise
+
+
+def crear_vinculo(tipo, destino, vinculo):
+    """Un enlace con os.link / os.symlink, o un acceso directo de Windows por WScript.Shell."""
+    if tipo == DURO:
+        os.link(destino, vinculo)
+    elif tipo == SIMBOLICO:
+        os.symlink(destino, vinculo)
+    else:
+        guion = ("$a = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DF_VINCULO); "
+                 "$a.TargetPath = $env:DF_DESTINO; "
+                 "$a.WorkingDirectory = Split-Path -Parent $env:DF_DESTINO; $a.Save()")
+        entorno = dict(os.environ, DF_VINCULO=vinculo, DF_DESTINO=destino)
+        salida = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                 guion], env=entorno, capture_output=True, text=True,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        if salida.returncode or not os.path.isfile(vinculo):
+            raise OSError("Windows no pudo crear el acceso directo")
 
 
 def _sin_cambios(a):
