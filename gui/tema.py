@@ -319,6 +319,30 @@ Mosaico #nombreFicha {{ font-weight: bold; }}
 Mosaico #vacio {{ border: 1px solid {BORDER_CONTROL}; }}
 Mosaico #textoFicha {{ text-align: left; padding: 0 4px; border-color: {BORDER_BUTTON}; }}
 Mosaico #textoFicha:checked {{ background: {STATE_ACTIVE}; }}
+Eliminar #contexto {{
+    background: {BACKGROUND_CONTENT}; border: 1px solid {BORDER_CONTROL}; border-bottom: none;
+    border-top: 3px solid {BRAND_SECONDARY};
+}}
+Eliminar #tituloContexto {{ font-size: {FONT_TAB_TITLE}px; }}
+Eliminar #marcoEliminar {{ background: {BACKGROUND_CONTENT}; border: 1px solid {BORDER_CONTROL}; }}
+Eliminar #aviso {{ background: {BACKGROUND_CONTENT}; border: 1px solid {BRAND_DANGER}; }}
+Eliminar #negrita {{ font-weight: bold; }}
+Eliminar #mono {{ font-family: "{FONT_MONOSPACE}"; }}
+Eliminar #cursiva {{ font-style: italic; }}
+Eliminar #insigniaRoja {{
+    background: {BRAND_DANGER}; color: {TEXT_ON_BRAND}; padding: 3px 4px;
+}}
+Eliminar #subpagina, Eliminar #panelRegistro {{ border: 1px solid {BORDER_CONTROL}; }}
+Eliminar #separador {{ background: {BORDER_CONTROL}; border: none; }}
+Eliminar #botonesRegistro {{ background: {BACKGROUND_SURFACE}; border: none; }}
+Eliminar #registro {{ border: none; font-family: "{FONT_MONOSPACE}"; }}
+SubpestanaAccion {{
+    min-height: {alto_subpestana}px; max-height: {alto_subpestana}px; padding: 0 4px;
+    border-radius: 0; border: 1px solid {BORDER_CONTROL}; border-right: none;
+    border-left: 8px solid {BACKGROUND_SURFACE};
+}}
+SubpestanaAccion:hover {{ border-color: {BORDER_CONTROL}; border-left-color: {BACKGROUND_SURFACE}; }}
+SubpestanaAccion:checked {{ background: {BACKGROUND_CONTENT}; border-left-color: {BRAND_SECONDARY}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 

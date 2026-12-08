@@ -51,6 +51,10 @@ class Control:
         self._cancelado = True
         self._sigue.set()
 
+    @property
+    def cancelado(self):
+        return self._cancelado
+
     def punto(self):
         """Entre archivos: espera mientras haya pausa y corta si se cancelo."""
         if not self._sigue.is_set():

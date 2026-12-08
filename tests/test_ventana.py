@@ -108,3 +108,34 @@ def test_banda_durante_el_analisis(ventana):
     assert ventana.pestanas["analizar"].titulo == "Analizar ahora"
     assert ventana.pestanas["herramientas"].isEnabled()
     assert _compactas(ventana) == {"inicio"}
+
+
+def test_eliminar_quita_de_la_lista_y_cambia_el_recuento(ventana, tmp_path):
+    """REQ-014: la pagina sigue a las marcas y lo eliminado sale de la lista."""
+    from core.analisis import Archivo, Resultado
+    grupos = []
+    for nombre in ("uno", "dos"):
+        par = []
+        for carpeta in ("a", "b"):
+            ruta = tmp_path / "datos" / carpeta / (nombre + ".txt")
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            ruta.write_bytes(nombre.encode() * 100)
+            info = os.stat(ruta)
+            par.append(Archivo(str(ruta), info.st_size, info.st_mtime, info.st_mtime, False))
+        grupos.append(par)
+    resultado = Resultado(grupos=grupos)
+    ventana.duplicados.fijar(resultado)
+    ventana.eliminar.fijar(resultado)
+    ventana.fijar_recuentos(4, 0)
+    pagina = ventana.eliminar
+    assert not pagina.boton.isEnabled()
+    ventana.duplicados.modelo.conmutar(1)           # marca la copia de "uno"
+    assert pagina.boton.isEnabled() and pagina.estado.text() == "1 Archivo(s) Marcado(s)"
+    pagina.casillas["papelera"].setChecked(False)   # sin tocar la Papelera real (D-06)
+    pagina.casillas["shell"].setChecked(False)
+    pagina.confirmar = lambda *a: True
+    pagina.boton.click()
+    pagina.esperar()
+    assert ventana.duplicados.modelo.rowCount() == 2
+    assert ventana.pestanas["archivos"].subtitulo() == "2 archivos"
+    assert not pagina.boton.isEnabled()

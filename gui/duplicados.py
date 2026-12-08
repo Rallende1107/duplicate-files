@@ -735,8 +735,8 @@ class Duplicados(QWidget):
         resultado = self.modelo.resultado           # entero: tambien las filas ocultas
         self.panel.operar(lambda _: resultado.proteger(carpeta, de_busqueda, ordenes))
 
-    def _quitar(self, archivos):
-        """Quita filas de la lista; el disco no se toca."""
+    def quitar(self, archivos):
+        """Quita filas de la lista; el disco no se toca (tambien tras eliminar, REQ-014)."""
         if not archivos:
             return
         seleccion.quitar(self.modelo.resultado, archivos)
@@ -747,24 +747,24 @@ class Duplicados(QWidget):
         self.lista_cambiada.emit()
 
     def quitar_seleccionados(self):
-        self._quitar(self.seleccionados())
+        self.quitar(self.seleccionados())
 
     def quitar_marcados(self):
         resultado = self.modelo.resultado
-        self._quitar([a for g in resultado.grupos for a in g if a.marcado] if resultado else [])
+        self.quitar([a for g in resultado.grupos for a in g if a.marcado] if resultado else [])
 
     def quitar_arbol(self, carpeta=None):
         """Las filas de la carpeta (por defecto, la de la fila pulsada) y sus subcarpetas."""
         if carpeta is None and self.actual():
             carpeta = ntpath.dirname(self.actual().ruta)
         if carpeta:
-            self._quitar([a for g in self.modelo.resultado.grupos for a in g
+            self.quitar([a for g in self.modelo.resultado.grupos for a in g
                           if rutas.dentro(a.ruta, carpeta)])
 
     def actualizar_lista(self):
         """Quita las filas de los archivos que ya no estan en el disco; no analiza."""
         if self.modelo.resultado is not None:
-            self._quitar(seleccion.ausentes(self.modelo.resultado))
+            self.quitar(seleccion.ausentes(self.modelo.resultado))
 
     # ---- filtros (REQ-010) ----
 
