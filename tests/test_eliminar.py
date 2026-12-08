@@ -71,7 +71,12 @@ def test_con_marcas_muestra_el_recuento_y_el_desglose_por_unidad(pagina, tmp_pat
 def test_las_otras_subpestanas_van_deshabilitadas(pagina):
     assert [b.text() for b in pagina.subpestanas] == [t for t, _ in eliminar.SUBPESTANAS]
     assert pagina.subpestanas[0].isChecked() and pagina.subpestanas[0].isEnabled()
-    assert not any(b.isEnabled() for b in pagina.subpestanas[1:])
+    assert pagina.subpestanas[1].isEnabled()            # REQ-015
+    assert not any(b.isEnabled() for b in pagina.subpestanas[2:])
+    pagina.subpestanas[1].click()
+    assert pagina.subpaginas.currentIndex() == 1
+    pagina.subpestanas[0].click()
+    assert pagina.subpaginas.currentIndex() == 0
 
 
 def test_casillas_por_defecto_marcadas_y_se_recuerdan(tmp_path):
@@ -131,6 +136,96 @@ def test_eliminar_quita_de_la_lista_y_registra(pagina, tmp_path):
     assert lineas[0] == "Eliminado: %s" % r.grupos[0][1].ruta
     assert lineas[-1] == "2 archivo(s) eliminado(s) (2,00 KB)"
     assert pagina.casillas["papelera"].isEnabled() and not pagina.cancelar.isEnabled()
+
+
+# ---- Mover/Copiar archivos (REQ-015) ----
+
+def _marcado(tmp_path):
+    r = _resultado(tmp_path)
+    for g in r.grupos:
+        g[1].marcado = True
+    return r
+
+
+def test_mover_copiar_como_10b(pagina, tmp_path):
+    assert [c.text() for c in pagina.casillas_traslado.values()] == [
+        t for _, t in eliminar.CASILLAS_TRASLADO]
+    assert [c.isChecked() for c in pagina.casillas_traslado.values()] == [
+        False, True, True, True, True]
+    assert pagina.subcarpetas.currentText() == eliminar.SUBCARPETAS[0][1]
+    assert pagina.subcarpetas.count() == 2
+    pagina.fijar(None)
+    assert pagina.insignia_traslado.text() == SIN
+
+
+def test_mover_copiar_sin_destino_deshabilitado(pagina, tmp_path):
+    pagina.fijar(_marcado(tmp_path))
+    botones = (pagina.comprobar, pagina.mover, pagina.copiar)
+    assert not any(b.isEnabled() for b in botones)
+    pagina.destino.setText(str(tmp_path))
+    assert all(b.isEnabled() for b in botones)
+    pagina.fijar(_resultado(tmp_path))          # sin marcas
+    assert not any(b.isEnabled() for b in botones)
+
+
+def test_mover_copiar_se_recuerda(tmp_path):
+    carpeta = tmp_path / "ajustes"
+    primera = Eliminar(carpeta)
+    primera.destino.setText("D:\\copias")
+    primera.subcarpetas.setCurrentIndex(1)
+    primera.casillas_traslado["sobrescribir"].setChecked(True)
+    primera.casillas_traslado["shell"].setChecked(False)
+    assert ajustes.leer(carpeta)["mover_copiar"] == {
+        "sobrescribir": True, "shell": False, "saltar": True, "carpetas_vacias": True,
+        "proteccion": True, "destino": "D:\\copias", "subcarpetas": "estructura"}
+    segunda = Eliminar(carpeta)
+    assert segunda.destino.text() == "D:\\copias"
+    assert segunda.subcarpetas.currentIndex() == 1
+    assert segunda.casillas_traslado["sobrescribir"].isChecked()
+    assert not segunda.casillas_traslado["shell"].isChecked()
+    assert segunda.casillas["shell"].isChecked()        # las de Eliminar, aparte
+
+
+def test_comprobar_escribe_en_el_registro(pagina, tmp_path):
+    pagina.fijar(_marcado(tmp_path))
+    pagina.destino.setText(str(tmp_path / "no_esta"))
+    pagina.comprobar.click()
+    lineas = pagina.registro.toPlainText().splitlines()
+    assert lineas[0].startswith("Problema: la carpeta de destino no existe")
+    assert lineas[-1] == "1 problema(s)"
+
+
+def test_decir_no_no_mueve_nada(pagina, tmp_path):
+    r = _marcado(tmp_path)
+    pagina.fijar(r)
+    pagina.destino.setText(str(tmp_path))
+    preguntas = []
+    pagina.confirmar_traslado = lambda pregunta, titulo: preguntas.append(pregunta) or False
+    pagina.mover.click()
+    assert preguntas == ["¿Mover 2 archivo(s) (2,00 KB) a %s?" % tmp_path]
+    assert os.path.exists(r.grupos[0][1].ruta)
+
+
+def test_mover_quita_de_la_lista_y_copiar_no(pagina, tmp_path):
+    r = _marcado(tmp_path)
+    pagina.fijar(r)
+    pagina.casillas_traslado["shell"].setChecked(False)
+    for nombre in ("copia", "movidos"):
+        (tmp_path / nombre).mkdir()
+    quitados = []
+    pagina.eliminados.connect(lambda archivos: quitados.extend(archivos))
+    pagina.confirmar_traslado = lambda *a: True
+    pagina.destino.setText(str(tmp_path / "copia"))
+    pagina.copiar.click()
+    pagina.esperar()
+    assert not quitados and sorted(os.listdir(tmp_path / "copia")) == ["dos.txt", "uno.txt"]
+    assert pagina.registro.toPlainText().splitlines()[-1] == "2 archivo(s) copiado(s) (2,00 KB)"
+    pagina.destino.setText(str(tmp_path / "movidos"))
+    pagina.mover.click()
+    pagina.esperar()
+    assert [a.ruta for a in quitados] == [g[1].ruta for g in r.grupos]
+    assert not os.path.exists(r.grupos[0][1].ruta)
+    assert pagina.mover.isEnabled() and not pagina.cancelar.isEnabled()
 
 
 def test_fallo_duro_avisa(pagina, tmp_path):

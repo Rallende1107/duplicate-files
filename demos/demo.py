@@ -235,6 +235,18 @@ def eliminar_archivo(ventana):
     ventana.pestanas["eliminar"].click()
 
 
+def mover_copiar(ventana):
+    """Como 10b, con la copia sin proteger marcada, una carpeta de destino temporal y
+    "Comprobar primero" pulsado; no se mueve ni se copia nada."""
+    eliminar_archivo(ventana)
+    pagina = ventana.eliminar
+    pagina.subpestanas[1].click()
+    destino = Path(ventana._temporal.name) / "destino"
+    destino.mkdir()
+    pagina.destino.setText(str(destino))
+    pagina.comprobar.click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -255,6 +267,7 @@ DEMOS = {
     25: ("miniaturas", miniaturas),
     26: ("asistente-patron-y-ubicacion", patron_y_ubicacion),
     27: ("eliminar-archivo", eliminar_archivo),
+    28: ("mover-copiar-archivos", mover_copiar),
 }
 
 
