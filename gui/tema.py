@@ -27,6 +27,7 @@ BRAND_DANGER = "#CD5C5C"
 # color.state
 STATE_ACTIVE = "#FFFFBB"
 STATE_GROUP_ALT = "#ADD8E6"         # grupos alternos de la lista de duplicados
+STATE_SUCCESS_BADGE = "#90EE90"     # tambien la insignia "N filtrados" (19a, REQ-010)
 STATE_MENU_HOVER = "#FFFFE0"
 STATE_DROPDOWN_SELECTED = "#CBE8F6"
 STATE_BUTTON_HOVER_BORDER = "#FF6D52"
@@ -240,6 +241,13 @@ Asistente #negrita {{ font-weight: bold; }}
 Asistente #reglas {{ border: none; border-left: 2px solid {BRAND_SECONDARY}; }}
 Asistente #cuadrado {{ min-width: 20px; max-width: 20px; padding: 0; }}
 Asistente #separador {{ background: {BORDER_BUTTON}; border: none; }}
+Asistente #filtrado {{ color: {BRAND_SECONDARY}; font-weight: bold; }}
+Duplicados #filtradas {{
+    background: {BACKGROUND_CONTENT}; border: 1px solid {BORDER_BUTTON};
+    border-radius: {RADIUS_BUTTON}px;
+}}
+#rangoDeFiltro QToolButton {{ border: none; padding: 0; }}
+DialogoRango #titulo {{ font-weight: bold; font-size: {FONT_TAB_TITLE}px; }}
 Duplicados #modo:hover {{ border-color: {BORDER_CONTROL}; }}
 Duplicados #desplegable {{ padding-right: 22px; border-color: {BORDER_CONTROL}; }}
 Duplicados #desplegable::menu-indicator {{
@@ -257,6 +265,10 @@ BarraEstado #seleccion {{
     border-radius: {RADIUS_BUTTON}px;
 }}
 BarraEstado #seleccion QLabel {{ color: {ICON_BLUE}; }}
+BarraEstado #insignia {{
+    background: {STATE_SUCCESS_BADGE}; border-radius: {RADIUS_BUTTON}px;
+}}
+BarraEstado #insignia QLabel {{ color: {TEXT_SECONDARY}; }}
 Cabecera {{ border-radius: {RADIUS_SECTION_HEADER}px; }}
 Cabecera QLabel {{ color: {TEXT_ON_BRAND}; font-size: {FONT_SECTION_HEADER}px; }}
 
@@ -309,6 +321,14 @@ QMenu::item:disabled {{ color: {TEXT_DISABLED_MENU}; }}
 QMenu#menuDeFila::item {{ padding: 0 24px 0 8px; }}
 QMenu#menuDeFila::icon {{ padding-left: 8px; }}
 QMenu::separator {{ height: 1px; background: {BORDER_CONTROL}; margin: 2px 0; }}
+QMenu::indicator:non-exclusive {{
+    width: {casilla}px; height: {casilla}px; background: {BACKGROUND_CONTENT};
+    border: 1px solid {BORDER_CHECKBOX}; border-radius: 2px; margin-left: 6px;
+}}
+QMenu::indicator:non-exclusive:checked {{ image: url({url}/marca.svg); }}
+QMenu::indicator:non-exclusive:disabled {{ border-color: {BORDER_CONTROL}; }}
+QMenu#menuFiltros::item {{ padding: 0 24px 0 12px; }}
+#rangoDeFiltro QCheckBox {{ spacing: 11px; }}
 
 QScrollBar {{ background: {BACKGROUND_SCROLLBAR_TRACK}; border: none; margin: 0; }}
 QScrollBar:vertical {{ width: 14px; }}

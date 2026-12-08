@@ -2,9 +2,10 @@
 
 Las marcas viven en el resultado (core.analisis); aqui solo se pinta y se pide marcar. El
 panel del Asistente de Seleccion (REQ-008) esta en gui.asistente y el menu de fila (REQ-009)
-en gui.menu_fila; sus entradas y los atajos llaman a los metodos de Duplicados. Filtros, los
-otros modos de lista y los demas paneles laterales van deshabilitados hasta su REQ (plan
-DC-10).
+en gui.menu_fila; sus entradas y los atajos llaman a los metodos de Duplicados. Los filtros
+(REQ-010) ocultan filas sin quitarlas del resultado: que filas pasan lo decide core.filtros y
+el menu esta en gui.filtros. Los otros modos de lista y los demas paneles laterales van
+deshabilitados hasta su REQ (plan DC-10).
 """
 
 import ctypes
@@ -22,6 +23,8 @@ from PySide6.QtWidgets import (QApplication, QFileIconProvider, QFrame, QHBoxLay
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
 from core import ajustes, formato, rutas, seleccion
+from core.filtros import Filtros, visibles, vista
+from gui import filtros as menu_filtros
 from gui import menu_fila, tema
 from gui.asistente import Asistente
 from gui.componentes import icono, imagen
@@ -123,6 +126,16 @@ class Modelo(QAbstractTableModel):
         self._filas = [a for grupo in (resultado.grupos if resultado else ()) for a in grupo]
         self.endResetModel()
         self.marcas.emit()
+
+    def mostrar(self, filas):
+        """Solo esas filas: las que dejan pasar los filtros (REQ-010)."""
+        self.beginResetModel()
+        self._filas = list(filas)
+        self.endResetModel()
+        self.marcas.emit()
+
+    def filas(self):
+        return list(self._filas)
 
     def sincronizar(self):
         """Saca las filas de los archivos que ya no estan en el resultado. No reinicia la
@@ -277,6 +290,22 @@ class _Delegado(QStyledItemDelegate):
             pintor.restore()
 
 
+def _insignia(nombre):
+    """Embudo y "N filtrados": en la barra superior y en la de estado (17n, 19a)."""
+    caja = QFrame()
+    caja.setObjectName(nombre)
+    fila = QHBoxLayout(caja)
+    fila.setContentsMargins(6, 0, 8, 0)
+    fila.setSpacing(4)
+    dibujo = QLabel()
+    dibujo.setPixmap(imagen("funnel", tema.TEXT_SECONDARY, 16))
+    caja.texto = QLabel()
+    fila.addWidget(dibujo)
+    fila.addWidget(caja.texto)
+    caja.hide()
+    return caja
+
+
 class BarraEstado(QFrame):
     def __init__(self):
         super().__init__()
@@ -298,6 +327,8 @@ class BarraEstado(QFrame):
         casilla.setPixmap(imagen("square", tema.BORDER_CONTROL, 14))
         interior.addWidget(casilla)
         interior.addWidget(self.seleccion)
+        self.filtrados = _insignia("insignia")
+        self.filtrados.setFixedHeight(tema.STATUS_BAR_HEIGHT - 8)
         fila = QHBoxLayout(self)
         fila.setContentsMargins(8, 0, 16, 0)
         fila.setSpacing(8)
@@ -306,6 +337,8 @@ class BarraEstado(QFrame):
             fila.addSpacing(8 if w is not dibujo else 0)
         fila.addWidget(self.fecha)
         fila.addStretch()
+        fila.addWidget(self.filtrados)
+        fila.addSpacing(24)
         fila.addWidget(caja)
 
     def fijar(self, resultado):
@@ -317,6 +350,11 @@ class BarraEstado(QFrame):
     def fijar_seleccion(self, n):
         self.seleccion.setText("%d Seleccionado" % n)
 
+    def fijar_filtrados(self, n):
+        """None: sin filtros, la insignia no se ve."""
+        self.filtrados.setVisible(n is not None)
+        self.filtrados.texto.setText("%d filtrados" % (n or 0))
+
 
 class Duplicados(QWidget):
     lista_cambiada = Signal()       # se quitaron filas: cambia el recuento de la pestana
@@ -325,10 +363,12 @@ class Duplicados(QWidget):
         super().__init__()
         self._carpeta = carpeta_ajustes
         self.menu = None                # el menu de fila abierto por ultima vez
+        self.filtrado = Filtros()       # los filtros activos (REQ-010); no se recuerdan
         self.modelo = Modelo()
         self.lista = self._lista()
         self.barra = BarraEstado()
         self.panel = Asistente()
+        self.panel.ambito = self._ambito
         self.panel.cambio.connect(self.modelo.marcas_cambiadas)
         self.panel.cerrado.connect(lambda: self._abrir_asistente(False))
         self.modelo.marcas.connect(self._al_cambiar_las_marcas)
@@ -367,6 +407,7 @@ class Duplicados(QWidget):
         pagina.addWidget(self.barra)
 
         datos = ajustes.leer(self._carpeta)
+        self.rangos = {c: menu_filtros.rango_guardado(datos, c) for c in menu_filtros.RANGOS}
         grupos = datos.get("sombreado_grupos") is not False
         self.sombreado_grupos.setChecked(grupos)        # si vienen los dos, gana el de grupos
         self.sombreado_filas.setChecked(datos.get("sombreado_filas") is True and not grupos)
@@ -383,10 +424,13 @@ class Duplicados(QWidget):
         self.fijar(None)
 
     def fijar(self, resultado):
-        """El resultado del ultimo analisis (None si no hay): reemplaza la lista."""
+        """El resultado del ultimo analisis (None si no hay): reemplaza la lista y quita los
+        filtros; "Mostrar todos los archivos..." es un modo y se queda."""
+        self.filtrado = Filtros(grupos_enteros=self.filtrado.grupos_enteros)
         self.modelo.fijar(resultado)
         self.barra.fijar(resultado)
         self.panel.fijar(resultado)
+        self.aplicar_filtros()
 
     # ---- armado ----
 
@@ -415,7 +459,14 @@ class Duplicados(QWidget):
         self.filtros = QPushButton("₀ Filtros")
         self.filtros.setObjectName("desplegable")
         self.filtros.setIcon(icono("funnel", tema.TEXT_SECONDARY, 20))
-        self.filtros.setEnabled(False)
+        self.filtros.setMenu(menu_filtros.MenuFiltros(self))
+        self.actualizar = QPushButton("Actualizar Filtros")
+        self.actualizar.setIcon(icono("refresh-cw", tema.TEXT_SECONDARY, 18))
+        self.actualizar.clicked.connect(self.aplicar_filtros)
+        self.limpiar = QPushButton(menu_filtros.LIMPIAR)
+        self.limpiar.setIcon(icono("funnel-x", tema.TEXT_SECONDARY, 18))
+        self.limpiar.clicked.connect(self.limpiar_filtros)
+        self.filtradas = _insignia("filtradas")
         info = QLabel()
         info.setPixmap(imagen("info", tema.ICON_BLUE, 18))
         self.mensaje = QLabel(SIN_MARCAS)
@@ -426,8 +477,10 @@ class Duplicados(QWidget):
         fila.setSpacing(6)
         fila.addWidget(rotulo)
         fila.addSpacing(14)
-        for boton in (self.asistente, *self.modos, self.vista, self.filtros):
-            boton.setIconSize(QSize(20, 20))
+        for boton in (self.asistente, *self.modos, self.vista, self.filtros, self.actualizar,
+                      self.limpiar, self.filtradas):
+            if isinstance(boton, QPushButton):
+                boton.setIconSize(QSize(20, 20))
             boton.setFixedHeight(tema.LIST_MODE_BUTTON)
             fila.addWidget(boton)
         fila.addSpacing(8)
@@ -592,7 +645,8 @@ class Duplicados(QWidget):
         datos["carpetas_protegidas"] = rutas.ordenes_a_ajustes(ordenes)
         ajustes.guardar(datos, self._carpeta)
         de_busqueda = rutas.de_ajustes(datos.get("rutas"))
-        self.panel.operar(lambda r: r.proteger(carpeta, de_busqueda, ordenes))
+        resultado = self.modelo.resultado           # entero: tambien las filas ocultas
+        self.panel.operar(lambda _: resultado.proteger(carpeta, de_busqueda, ordenes))
 
     def _quitar(self, archivos):
         """Quita filas de la lista; el disco no se toca."""
@@ -601,6 +655,7 @@ class Duplicados(QWidget):
         seleccion.quitar(self.modelo.resultado, archivos)
         self.modelo.sincronizar()
         self.barra.fijar(self.modelo.resultado)
+        self._indicadores()
         self._al_seleccionar()
         self.lista_cambiada.emit()
 
@@ -623,6 +678,76 @@ class Duplicados(QWidget):
         """Quita las filas de los archivos que ya no estan en el disco; no analiza."""
         if self.modelo.resultado is not None:
             self._quitar(seleccion.ausentes(self.modelo.resultado))
+
+    # ---- filtros (REQ-010) ----
+
+    def poner_filtro(self, campo, valor):
+        """Activa ese filtro con ese valor; si ya lo tenia, lo quita (las casillas de marcas
+        y los predefinidos son excluyentes: el valor nuevo sustituye al anterior)."""
+        if campo != "grupos_enteros" and getattr(self.filtrado, campo) == valor:
+            valor = None
+        setattr(self.filtrado, campo, valor)
+        self.aplicar_filtros()
+
+    def alternar_rango(self, campo):
+        activo = getattr(self.filtrado, campo) is not None
+        self.poner_filtro(campo, None if activo
+                          else menu_filtros.limites(campo, self.rangos[campo]))
+
+    def fijar_rango(self, campo, rango):
+        """El OK del dialogo: guarda el rango y deja el filtro activo con el."""
+        rango = menu_filtros.ordenado(campo, rango)
+        self.rangos[campo] = rango
+        datos = ajustes.leer(self._carpeta)
+        datos["filtro_" + campo] = rango
+        ajustes.guardar(datos, self._carpeta)
+        setattr(self.filtrado, campo, menu_filtros.limites(campo, rango))
+        self.aplicar_filtros()
+
+    def editar_rango(self, campo):
+        dialogo = menu_filtros.DialogoRango(campo, self.rangos[campo], self)
+        if dialogo.exec():
+            self.fijar_rango(campo, dialogo.rango())
+
+    def filtrar_seleccion(self):
+        if self.filtrado.seleccion is not None:
+            self.poner_filtro("seleccion", None)
+        elif self.seleccionados():
+            self.poner_filtro("seleccion", frozenset(id(a) for a in self.seleccionados()))
+
+    def filtrar_ruta(self, carpeta, arbol=False):
+        self.poner_filtro("ruta", (carpeta, arbol))
+
+    def filtrar_grupo(self, grupo):
+        self.poner_filtro("grupo", grupo)
+
+    def filtrar_tipo(self, ruta):
+        self.poner_filtro("tipo", ntpath.splitext(ruta)[1].lower())
+
+    def limpiar_filtros(self):
+        self.filtrado = Filtros(grupos_enteros=self.filtrado.grupos_enteros)
+        self.aplicar_filtros()
+
+    def aplicar_filtros(self):
+        """Vuelve a mirar que filas pasan ("Actualizar Filtros"); cambiar una marca no lo hace."""
+        resultado = self.modelo.resultado
+        self.modelo.mostrar(visibles(resultado, self.filtrado) if resultado else [])
+        self._indicadores()
+
+    def _indicadores(self):
+        n, activo = self.modelo.rowCount(), self.filtrado.activos() > 0
+        self.filtros.setText(menu_filtros.subindice(self.filtrado.activos()) + " Filtros")
+        for w in (self.actualizar, self.limpiar, self.filtradas):
+            w.setVisible(activo)
+        self.filtradas.texto.setText("%d filtrados" % n)
+        self.barra.fijar_filtrados(n if activo else None)
+        self.panel.mostrar_filtrado(activo)
+
+    def _ambito(self):
+        """Sobre que opera el Asistente: con filtro, solo las filas a la vista (D-03)."""
+        if self.filtrado.activos() and self.modelo.resultado is not None:
+            return vista(self.modelo.resultado, self.modelo.filas())
+        return None
 
     def _abrir_asistente(self, abierto, recordar=True):
         """Los dos botones y la "✕" del panel lo abren y lo cierran; se recuerda (D-07)."""

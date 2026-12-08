@@ -148,7 +148,7 @@ def test_los_sombreados_se_guardan_y_se_recuperan(pagina, tmp_path):
 
 
 def test_controles_de_reqs_posteriores_van_deshabilitados(pagina):
-    assert pagina.asistente.isEnabled() and not pagina.filtros.isEnabled()     # REQ-008
+    assert pagina.asistente.isEnabled() and pagina.filtros.isEnabled()  # REQ-008, REQ-010
     assert [m.isEnabled() for m in pagina.modos] == [True, False, False]
     assert pagina.modos[0].isChecked()
     assert [boton.isEnabled() for boton in pagina.laterales] == [True] + [False] * 4
