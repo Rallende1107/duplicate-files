@@ -1,7 +1,8 @@
 """Panel Asistente de Seleccion (REQ-008): recoge opciones y llama a core.seleccion.
 
 Que archivo se marca lo decide core/; aqui solo se arma el panel. Lo que no se comprobo en
-DCP (SPEC 12.12) va visible y deshabilitado.
+DCP (SPEC 12.12) va visible y deshabilitado. Con un filtro activo (REQ-010) opera sobre lo que
+le da `ambito`: las filas a la vista.
 """
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -111,7 +112,9 @@ class Asistente(QFrame):
     def __init__(self):
         super().__init__()
         self.resultado = None
+        self.ambito = None      # funcion: el resultado sobre el que operar, o None si es entero
         self._foto = None       # marcas de antes de la ultima operacion
+        self.avisos = []        # "Dentro de los archivos filtrados" (19a)
         self.setFixedWidth(tema.ASSISTANT_PANEL_WIDTH)
 
         interior = QWidget()
@@ -167,6 +170,26 @@ class Asistente(QFrame):
         fila.addWidget(self.cerrar)
         return fila
 
+    def _aviso(self):
+        caja = QWidget()
+        fila = QHBoxLayout(caja)
+        fila.setContentsMargins(4, 0, 0, 0)
+        fila.setSpacing(4)
+        dibujo = QLabel()
+        dibujo.setPixmap(imagen("funnel", tema.TEXT_SECONDARY, 16))
+        texto = QLabel("Dentro de los archivos filtrados")
+        texto.setObjectName("filtrado")
+        fila.addWidget(dibujo)
+        fila.addWidget(texto)
+        fila.addStretch()
+        caja.hide()
+        self.avisos.append(caja)
+        self._cuerpo.addWidget(caja)
+
+    def mostrar_filtrado(self, activo):
+        for aviso in self.avisos:
+            aviso.setVisible(activo)
+
     def _separador(self):
         linea = QFrame()
         linea.setObjectName("separador")
@@ -188,6 +211,7 @@ class Asistente(QFrame):
         self._seccion("Seleccionar por grupo", abierta=True)
         self.estrategia = _desplegable(ESTRATEGIAS)
         self._cuerpo.addWidget(self.estrategia, 0, Qt.AlignmentFlag.AlignLeft)
+        self._aviso()
         rotulo = QLabel("Marcar preferentemente, cuando sea posible (por orden de preferencia):")
         rotulo.setObjectName("negrita")
         self._cuerpo.addWidget(rotulo)
@@ -222,6 +246,7 @@ class Asistente(QFrame):
         self.invertir = QPushButton("Invertir marcas de selección")
         self.invertir.setIcon(icono("refresh-cw", tema.TEXT_SECONDARY, 18))
         self.invertir.clicked.connect(lambda: self.operar(seleccion.invertir))
+        self._aviso()
         fila = QHBoxLayout()
         fila.setSpacing(8)
         fila.addWidget(self.desmarcar)
@@ -266,12 +291,13 @@ class Asistente(QFrame):
     # ---- operaciones ----
 
     def operar(self, operacion):
-        """Guarda las marcas de antes, opera y avisa a la lista; tambien lo usa el menu de
-        fila (REQ-009)."""
+        """Guarda las marcas de antes (todas), opera y avisa a la lista; tambien lo usa el
+        menu de fila (REQ-009). Con filtro opera solo sobre lo que esta a la vista."""
         if self.resultado is None:
             return
         foto = seleccion.marcas(self.resultado)
-        operacion(self.resultado)
+        objetivo = self.ambito() if self.ambito else None
+        operacion(self.resultado if objetivo is None else objetivo)
         self._recordar(foto)
         self.cambio.emit()
 

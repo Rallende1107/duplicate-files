@@ -118,20 +118,17 @@ def test_lo_de_otros_req_va_deshabilitado(pagina):
     apagadas = [a.text().split("\t")[0] for a in menu.actions()
                 if not a.isSeparator() and not a.isEnabled()]
     assert apagadas == [
-        "Previsualizar", "Eliminar informe.txt", "Filtrar por la selección - 1 Seleccionado",
-        "Filtrarlo Ruta", "Filtrarlo Grupo", "Filtrarlo Tipo de Archivo",
-        "Filtrarlo Archivo comprimido", "Lista de ignorados", "Enviar a Herramienta hash",
-        "Renombrar Archivo"]
+        "Previsualizar", "Eliminar informe.txt", "Filtrarlo Archivo comprimido",
+        "Lista de ignorados", "Enviar a Herramienta hash", "Renombrar Archivo"]
     zip_ = "Marcar todos los archivos que se encuentran en este archivo Zip"
     assert not _accion(menu, "Marcar", zip_).isEnabled()
     nivel = ("Carpetas superiores", "C:\\m\\")
-    assert not _accion(menu, *nivel, "Filtrarlo").isEnabled()
+    assert _accion(menu, *nivel, "Filtrarlo").isEnabled()                    # REQ-010
     assert not _accion(menu, *nivel, "Añadir esta carpeta a la lista de ignorados").isEnabled()
     _seleccionar(pagina, 0, 1)
     assert [a.text().split("\t")[0] for a in pagina.menu_de(0).actions()
             if not a.isSeparator() and not a.isEnabled()] == [
-        "2 Seleccionado", "Eliminar 2 Seleccionado",
-        "Filtrar por la selección - 2 Seleccionado", "Lista de ignorados",
+        "2 Seleccionado", "Eliminar 2 Seleccionado", "Lista de ignorados",
         "Enviar a Herramienta hash"]
     for teclas in ("Del", "F2", "F4", "Ctrl+H"):
         assert teclas not in pagina.atajos                          # D-04

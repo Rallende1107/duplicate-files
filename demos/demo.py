@@ -2,8 +2,8 @@
 
     python demos/demo.py N [--foto] [--cerrar] [--lento]
 
---foto    guarda demos/capturas/N-nombre.png (solo la ventana propia; si hay un menu de
-          fila abierto, se pega encima en su sitio)
+--foto    guarda demos/capturas/N-nombre.png (solo la ventana propia; si hay un menu
+          abierto, se pega encima en su sitio)
 --cerrar  cierra sola al terminar (humo: codigo 0 si no hubo errores)
 --lento   solo la 16: no analiza sola y cada hash tarda, para probar pausa y cancelar
 """
@@ -19,7 +19,7 @@ sys.path.insert(0, str(RAIZ))
 
 from PySide6.QtCore import QTimer                      # noqa: E402
 from PySide6.QtGui import QPainter                      # noqa: E402
-from PySide6.QtWidgets import QApplication              # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu       # noqa: E402
 
 from core import hashes                                 # noqa: E402
 from gui import tema                                    # noqa: E402
@@ -128,6 +128,18 @@ def menu_de_fila(ventana):
     pagina.menu_de(fila).popup(pagina.lista.viewport().mapToGlobal(celda.center()))
 
 
+def filtros(ventana):
+    """Como 19a: marcados por el Asistente, "Marcado" + "Imágenes" y el menu Filtros abierto."""
+    pagina = _gemelas(ventana)
+    pagina.panel.seleccionar.click()
+    pagina.poner_filtro("marcas", "marcado")
+    pagina.poner_filtro("predefinido", "Imágenes")
+    ventana.pestanas["archivos"].click()
+    QApplication.processEvents()
+    boton = pagina.filtros
+    boton.menu().popup(boton.mapToGlobal(boton.rect().bottomLeft()))
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -140,6 +152,7 @@ DEMOS = {
     17: ("archivos-duplicados", duplicados),
     18: ("asistente-de-seleccion", asistente),
     19: ("menu-de-fila", menu_de_fila),
+    20: ("filtros", filtros),
 }
 
 
@@ -169,11 +182,11 @@ def main():
             destino.mkdir(exist_ok=True)
             archivo = destino / ("%d-%s.png" % (a.n, nombre))
             foto = ventana.grab()
-            menu = ventana.duplicados.menu
-            if menu is not None and menu.isVisible():
-                pintor = QPainter(foto)
-                pintor.drawPixmap(ventana.mapFromGlobal(menu.pos()), menu.grab())
-                pintor.end()
+            for menu in app.topLevelWidgets():
+                if isinstance(menu, QMenu) and menu.isVisible():
+                    pintor = QPainter(foto)
+                    pintor.drawPixmap(ventana.mapFromGlobal(menu.pos()), menu.grab())
+                    pintor.end()
             if not foto.save(str(archivo)):
                 sys.exit("No se pudo guardar " + str(archivo))
             print("captura:", archivo)

@@ -2,7 +2,8 @@
 
 Aqui solo se arma el menu: cada entrada llama a un metodo de la pagina (gui.duplicados). Lo
 que llega con otro REQ va visible y deshabilitado (plan DC-10): es la entrada sin `hacer`.
-Los atajos se escriben como en DCP; los que funcionan los pone la pagina.
+Los atajos se escriben como en DCP; los que funcionan los pone la pagina. Con un filtro activo
+(REQ-010) las entradas de marcado llevan "(Dentro de los archivos filtrados)" (19f).
 """
 
 import ntpath
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QMenu
 from core import seleccion as s
 from gui import tema
 from gui.componentes import icono
+from gui.filtros import LIMPIAR, de_contexto
 
 # (texto, icono, alcance); None es un separador y sin alcance va deshabilitada (Zip: REQ-025)
 MARCAR = (
@@ -49,6 +51,7 @@ MARCAR_EN_SUPERIOR = tuple(e for e in MARCAR if e and e[2] not in (s.TIPO, s.UNI
 
 
 NOMBRE = "menuDeFila"       # para la hoja de estilos de gui.tema
+DENTRO = " (Dentro de los archivos filtrados)"
 
 
 def superiores(ruta):
@@ -69,6 +72,16 @@ def _entrada(menu, texto, dibujo=None, hacer=None, color=tema.TEXT_SECONDARY, at
     accion = menu.addAction(texto + ("\t" + atajo if atajo else ""))
     if dibujo:
         accion.setIcon(icono(dibujo, color))
+    if hacer:
+        accion.triggered.connect(lambda _=False: hacer())
+    accion.setEnabled(hacer is not None)
+    return accion
+
+
+def _casilla(menu, texto, marcada, hacer):
+    accion = menu.addAction(texto)
+    accion.setCheckable(True)
+    accion.setChecked(marcada)
     if hacer:
         accion.triggered.connect(lambda _=False: hacer())
     accion.setEnabled(hacer is not None)
@@ -99,13 +112,30 @@ def _proteccion(menu, pagina, carpeta):
     _entrada(menu, "Desproteger carpeta", "lock-open", lambda: pagina.proteger(carpeta, False))
 
 
-def _filtros(menu, n):
-    """El rotulo y la primera casilla; todas llegan con REQ-010."""
+def _filtros(menu, pagina, n, archivo=None):
+    """El rotulo, las casillas y, con algun filtro, "Limpiar otros filtros" (19f). Las de
+    ruta, grupo y tipo solo en el menu de una fila; activas, muestran su valor."""
     rotulo = _entrada(menu, "Filtros", "funnel", lambda: None)
     cursiva = QFont(menu.font())
     cursiva.setItalic(True)
     rotulo.setFont(cursiva)
-    _entrada(menu, "Filtrar por la selección - %d Seleccionado" % n, "square")
+    filtrado = pagina.filtrado
+    _casilla(menu, "Filtrar por la selección - %d Seleccionado" % n,
+             filtrado.seleccion is not None, pagina.filtrar_seleccion)
+    if archivo is not None:
+        activos = {campo: texto for texto, campo in de_contexto(filtrado)}
+        carpeta = ntpath.dirname(archivo.ruta)
+        for campo, texto, hacer in (
+                ("ruta", "Filtrarlo Ruta", lambda: pagina.filtrar_ruta(carpeta)),
+                ("grupo", "Filtrarlo Grupo", lambda: pagina.filtrar_grupo(archivo.grupo)),
+                ("tipo", "Filtrarlo Tipo de Archivo", lambda: pagina.filtrar_tipo(archivo.ruta))):
+            if campo in activos:
+                _casilla(menu, activos[campo], True, lambda c=campo: pagina.poner_filtro(c, None))
+            else:
+                _casilla(menu, texto, False, hacer)
+        _casilla(menu, "Filtrarlo Archivo comprimido", False, None)            # REQ-025
+    if filtrado.activos():
+        _entrada(menu, LIMPIAR, "funnel-x", pagina.limpiar_filtros)
 
 
 def _copiar(menu, pagina):
@@ -119,15 +149,17 @@ def _copiar(menu, pagina):
 def _de_una(menu, pagina, archivo):
     """El menu de 08d."""
     nombre, carpeta = _literal(ntpath.basename(archivo.ruta)), ntpath.dirname(archivo.ruta)
+    dentro = DENTRO if pagina.filtrado.activos() else ""
     _entrada(menu, "Abrir " + nombre, "monitor", pagina.abrir, atajo="Enter")
     _entrada(menu, "Previsualizar", "camera", atajo="F4")                      # REQ-011
     menu.addSeparator()
     _entrada(menu, "Eliminar " + nombre, "trash", atajo="Del")                 # REQ-014
-    _marcas(_submenu(menu, "Marcar", "file-x"), MARCAR, pagina, archivo.ruta, carpeta, True)
-    _marcas(_submenu(menu, "Desmarcar", "file"), DESMARCAR, pagina, archivo.ruta, carpeta,
-            False)
-    _entrada(menu, "Desmarcar todo", "file", pagina.desmarcar_todo)
-    _entrada(menu, "Invertir marcas de selección", "refresh-cw", pagina.invertir)
+    _marcas(_submenu(menu, "Marcar" + dentro, "file-x"), MARCAR, pagina, archivo.ruta, carpeta,
+            True)
+    _marcas(_submenu(menu, "Desmarcar" + dentro, "file"), DESMARCAR, pagina, archivo.ruta,
+            carpeta, False)
+    _entrada(menu, "Desmarcar todo" + dentro, "file", pagina.desmarcar_todo)
+    _entrada(menu, "Invertir marcas de selección" + dentro, "refresh-cw", pagina.invertir)
     menu.addSeparator()
     _proteccion(menu, pagina, carpeta)
     menu.addSeparator()
@@ -137,16 +169,13 @@ def _de_una(menu, pagina, archivo):
         nivel = _submenu(sub, _literal(superior.rstrip("\\") + "\\"), "folder")
         _marcas(_submenu(nivel, "Marcar", "file-x"), MARCAR_EN_SUPERIOR, pagina, None,
                 superior, True)
-        _entrada(nivel, "Filtrarlo", "funnel")                                 # REQ-010
+        _entrada(nivel, "Filtrarlo", "funnel", lambda c=superior: pagina.filtrar_ruta(c, True))
         _entrada(nivel, "Quitar este árbol de carpetas de la lista", "eraser",
                  lambda c=superior: pagina.quitar_arbol(c))
         _proteccion(nivel, pagina, superior)
         _entrada(nivel, "Añadir esta carpeta a la lista de ignorados", "file-check")  # REQ-025
     menu.addSeparator()
-    _filtros(menu, 1)
-    for texto in ("Filtrarlo Ruta", "Filtrarlo Grupo", "Filtrarlo Tipo de Archivo",
-                  "Filtrarlo Archivo comprimido"):
-        _entrada(menu, texto, "square")
+    _filtros(menu, pagina, 1, archivo)
     menu.addSeparator()
     _submenu(menu, "Lista de ignorados", "file-check", False)                  # REQ-025
     _entrada(menu, "Eliminar seleccionados de la lista", "eraser", pagina.quitar_seleccionados,
@@ -178,7 +207,7 @@ def _de_varias(menu, pagina, n):
     _entrada(menu, "Desmarcar todos los seleccionados", "file",
              lambda: pagina.marcar_seleccionados(False))
     menu.addSeparator()
-    _filtros(menu, n)
+    _filtros(menu, pagina, n)
     menu.addSeparator()
     _submenu(menu, "Lista de ignorados", "file-check", False)                  # REQ-025
     _entrada(menu, "Eliminar seleccionados de la lista", "eraser", pagina.quitar_seleccionados,
