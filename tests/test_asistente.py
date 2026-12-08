@@ -172,20 +172,124 @@ def test_sin_resultado_los_botones_no_hacen_nada(pagina):
     assert pagina.mensaje.text() == duplicados.SIN_MARCAS
 
 
-def test_lo_no_comprobado_va_deshabilitado(pagina):
+def _habilitadas(combo):
+    return [combo.itemText(i) for i in range(combo.count())
+            if combo.model().item(i).isEnabled()]
+
+
+def test_todo_habilitado_salvo_enlaces_y_ayuda(pagina):
     panel = pagina.panel
-
-    def habilitadas(combo):
-        return [combo.itemText(i) for i in range(combo.count())
-                if combo.model().item(i).isEnabled()]
-
-    assert len(habilitadas(panel.estrategia)) == 3 and panel.estrategia.count() == 4
-    assert habilitadas(panel.reglas[4].opcion) == ["Nombre de ruta más larga de cada grupo",
-                                                   "Nombre de ruta más corta de cada grupo"]
+    assert len(_habilitadas(panel.estrategia)) == 4
+    assert len(_habilitadas(panel.reglas[4].opcion)) == 4               # con la profundidad
     sexta, septima = panel.reglas[5], panel.reglas[6]
-    assert not sexta.casilla.isEnabled() and not sexta.opcion.isEnabled()
-    assert habilitadas(septima.columna) == ["Nombre de archivo"]
-    assert septima.columna.count() == len(asistente.COLUMNAS) == 9
-    assert habilitadas(septima.opcion) == ["Contiene", "No contiene"]
-    for w in (panel.ayuda, panel.por_texto, panel.por_ubicacion):
-        assert not w.isEnabled()
+    assert sexta.casilla.isEnabled() and _habilitadas(sexta.opcion) == ["Menor/vacío",
+                                                                        "Mayor/no vacío"]
+    for combo in (sexta.columna, septima.columna, panel.columna_patron):
+        assert combo.count() == len(asistente.COLUMNAS) == 9
+        assert "Enlaces" not in _habilitadas(combo)                     # D-02
+    assert _habilitadas(septima.opcion) == ["Contiene", "No contiene", "Empieza por"]
+    assert not panel.ayuda.isEnabled()
+
+
+def test_las_secciones_se_pliegan_y_despliegan(pagina):
+    panel = pagina.panel
+    assert not panel.por_grupo.contenido.isHidden()
+    assert panel.por_texto.contenido.isHidden() and panel.por_ubicacion.contenido.isHidden()
+    for boton in (panel.por_grupo, panel.por_texto, panel.por_ubicacion):
+        antes = boton.contenido.isHidden()
+        boton.click()
+        assert boton.contenido.isHidden() != antes
+
+
+def test_regla_6_y_cuarta_estrategia_desde_el_panel(pagina):
+    r = Resultado(grupos=[[Archivo("C:\\a\\n.txt", 1, 1.0, 1.0, False),
+                           Archivo("C:\\a\\nn.txt", 1, 1.0, 1.0, False),
+                           Archivo("C:\\a\\nnn.txt", 1, 1.0, 3.0, False)]])
+    pagina.fijar(r)
+    panel = pagina.panel
+    sexta = panel.reglas[5]
+    sexta.casilla.setChecked(True)
+    sexta.columna.setCurrentText("Modificado")
+    panel.estrategia.setCurrentIndex(3)                     # conjuntos coincidentes
+    panel.seleccionar.click()
+    assert [a.marcado for a in r.grupos[0]] == [True, True, False]
+
+
+def test_mas_de_la_regla_6_copia_columna_y_comparacion(pagina):
+    panel = pagina.panel
+    sexta = panel.reglas[5]
+    sexta.columna.setCurrentText("Hash")
+    sexta.opcion.setCurrentIndex(1)
+    sexta.mas.click()
+    copia = panel.reglas[6]
+    assert copia.tipo == asistente.POR_COLUMNA and copia.columna.currentText() == "Hash"
+    assert copia.opcion.currentText() == "Mayor/no vacío" and copia.casilla.isChecked()
+
+
+def test_reglas_se_recuerdan(pagina, tmp_path):
+    panel = pagina.panel
+    panel.reglas[4].opcion.setCurrentIndex(2)               # mayor profundidad
+    panel.reglas[4].casilla.setChecked(True)
+    panel.reglas[4].subir.click()
+    panel.reglas[6].texto.setText("copia")
+    panel.reglas[6].mas.click()
+    panel.dejar_marcas.setChecked(True)
+    panel.seleccionar.click()
+    otro = Duplicados(tmp_path).panel
+    assert _textos(otro) == _textos(panel) and len(otro.reglas) == 8
+    assert [r.casilla.isChecked() for r in otro.reglas] == [False] * 3 + [True] + [False] * 3 \
+        + [True]
+    assert otro.reglas[6].texto.text() == "copia" and otro.dejar_marcas.isChecked()
+
+
+def test_reglas_mal_guardadas_dan_las_de_dcp(tmp_path):
+    ajustes.guardar({"asistente": {"reglas": [{"tipo": 99}, "x"], "dejar_marcas": "si"}},
+                    tmp_path)
+    panel = asistente.Asistente(tmp_path)
+    assert len(panel.reglas) == 7 and not panel.dejar_marcas.isChecked()
+    ajustes.guardar({"asistente": [1]}, tmp_path)
+    assert len(asistente.Asistente(tmp_path).reglas) == 7
+
+
+def test_restablecer_no_toca_dejar_marcas(pagina, tmp_path):
+    panel = pagina.panel
+    panel.dejar_marcas.setChecked(True)
+    panel.reglas[0].casilla.setChecked(True)
+    panel.boton_restablecer.click()
+    assert panel.dejar_marcas.isChecked()
+    assert not any(r.casilla.isChecked() for r in Duplicados(tmp_path).panel.reglas)
+
+
+def test_expresion_regular_deshabilita_columna_completa(pagina):
+    panel = pagina.panel
+    panel.regular.setChecked(True)
+    assert not panel.completa.isEnabled()
+    panel.regular.setChecked(False)
+    assert panel.completa.isEnabled()
+
+
+def test_patron_marca_desde_el_panel(pagina):
+    panel, r = pagina.panel, pagina.modelo.resultado
+    panel.patron.setText("UNO")
+    panel.marcar_patron.click()
+    assert r.marcados == 1                                  # la copia protegida no
+    panel.columna_patron.setCurrentText("Ruta")
+    panel.patron.setText("c:\\a\\")
+    panel.completa.setChecked(True)
+    panel.marcar_patron.click()
+    assert r.marcados == 3 and not panel.deshacer.isHidden()
+    panel.desmarcar_patron.click()
+    assert r.marcados == 0
+
+
+def test_ubicacion_desde_el_panel(pagina):
+    panel, r = pagina.panel, pagina.modelo.resultado
+    for g in r.grupos:
+        g[1].protegido = False
+    pagina.seleccionar_fila(1)
+    panel.carpeta_de_fila.click()
+    assert panel.carpeta.text() == "C:\\b"
+    panel.marca_afuera.click()
+    assert [a.marcado for a in r.grupos[0]] == [True, False]
+    panel.marcar_dentro.click()
+    assert [a.marcado for a in r.grupos[0]] == [False, True]
