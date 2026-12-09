@@ -16,6 +16,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from core import carpetas as grupos_de_carpetas
 from core import hashes
 from core import rutas as reglas
 
@@ -24,6 +25,7 @@ COMPARANDO = "Comparando duplicados"
 HASH_TRAMO = "Calculando hashes (%s parcial) %s"
 HASH_COMPLETO = "Calculando hashes (%s) %s"
 BYTE_A_BYTE = "Comparando duplicados (Byte-to-Byte)"
+CARPETAS = "Comparando duplicados - Grupos de Carpetas"
 
 _NO_SE_RECORRE = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
 
@@ -87,6 +89,10 @@ class Resultado:
     omitidos: list = field(default_factory=list)
     segundos: float = 0.0
     terminado: float = 0.0      # fecha y hora en que acabo (time.time)
+    # carpeta recorrida (core.carpetas.clave) -> archivos analizados en ella, sin subcarpetas
+    por_carpeta: dict = field(default_factory=dict)
+    grupos_carpetas: list = field(default_factory=list)     # de core.carpetas (REQ-019)
+    con_carpetas: bool = False      # se pidio "Buscar carpetas duplicadas"
 
     def __post_init__(self):
         self.numerar()
@@ -157,10 +163,12 @@ class _Fases:
         self._progreso(self._n, self._nombre, hecho, total)
 
 
-def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=()):
+def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=(),
+             carpetas=False):
     """Grupos de archivos con el mismo contenido; None si se cancelo.
 
-    `ordenes` son las carpetas protegidas y desprotegidas desde el menu (core.rutas).
+    `ordenes` son las carpetas protegidas y desprotegidas desde el menu (core.rutas). Con
+    `carpetas` ("Buscar carpetas duplicadas", REQ-019) se agrupan tambien las carpetas.
 
     `progreso(indice, fase, hecho, total)` publica el avance (hecho y total son None en una
     fase sin contador). `listado(resultado)` recibe el recuento, todavia sin grupos, al
@@ -196,6 +204,11 @@ def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=(
     r.grupos = sorted((sorted(c, key=lambda a: ntpath.normcase(a.ruta)) for c in conjuntos),
                       key=lambda g: ntpath.split(ntpath.normcase(g[0].ruta)))
     r.numerar()
+    r.con_carpetas = carpetas
+    if carpetas:
+        fases.nueva(CARPETAS)
+        r.grupos_carpetas = grupos_de_carpetas.grupos_de_carpetas(r)
+        fases.avance(len(r.grupos_carpetas), len(r.grupos_carpetas))
     r.segundos = time.monotonic() - inicio - control.pausado
     r.terminado = time.time()
     return r
@@ -221,6 +234,7 @@ def _listar(rutas, control, r, ordenes=()):
                 r.omitidos.append(carpeta)
                 continue
             vistas.add(clave)
+            r.por_carpeta[clave] = 0
             protegida = reglas.protegido(rutas, ntpath.join(carpeta, "x"), ordenes)
             for e in entradas:
                 try:
@@ -238,6 +252,7 @@ def _listar(rutas, control, r, ordenes=()):
                     archivos.append(Archivo(e.path, info.st_size,
                                             getattr(info, "st_birthtime", info.st_ctime),
                                             info.st_mtime, protegida))
+                    r.por_carpeta[clave] += 1
                     extension = ntpath.splitext(e.name)[1][1:].upper()
                     r.por_extension[extension] = (r.por_extension.get(extension, 0)
                                                   + info.st_size)

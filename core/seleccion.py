@@ -181,19 +181,26 @@ def por_patron(resultado, leer, patron, mayusculas=False, completa=False, regula
     cuya columna, `leer(archivo)`, cumple el patron, aunque sea el grupo entero. Sin
     `dejar_marcas`, "Marcar" sustituye las marcas que habia. Un patron vacio o una expresion
     regular mal escrita no hacen nada."""
-    if not patron:
+    cumple = condicion(patron, mayusculas, completa, regular)
+    if cumple is None:
         return
+    if valor and not dejar_marcas:
+        desmarcar_todo(resultado)
+    marcar_estos(resultado, [a for a in _todos(resultado) if cumple(leer(a))], valor)
+
+
+def condicion(patron, mayusculas=False, completa=False, regular=False):
+    """texto -> si cumple el patron; None si el patron esta vacio o la expresion regular
+    esta mal escrita. Tambien la usa core.carpetas (REQ-019 D-05)."""
+    if not patron:
+        return None
     if regular:
         try:
             expresion = re.compile(patron, 0 if mayusculas else re.IGNORECASE)
         except re.error:
-            return
-        cumple = lambda a: expresion.search(leer(a)) is not None     # noqa: E731
-    else:
-        cumple = lambda a: filtros.coincide(leer(a), patron, mayusculas, completa)  # noqa: E731
-    if valor and not dejar_marcas:
-        desmarcar_todo(resultado)
-    marcar_estos(resultado, [a for a in _todos(resultado) if cumple(a)], valor)
+            return None
+        return lambda texto: expresion.search(texto) is not None
+    return lambda texto: filtros.coincide(texto, patron, mayusculas, completa)
 
 
 def por_ubicacion(resultado, carpeta, subcarpetas=True, afuera=True, conservar=True):

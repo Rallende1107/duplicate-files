@@ -1,8 +1,8 @@
 """Pagina Buscando (REQ-006): resumen, analisis en un hilo, fases, resultado y graficos.
 
 El analisis vive en core.analisis; aqui se lanza en un hilo de trabajo y se pinta con
-senales, siempre desde el hilo principal. "Buscar carpetas duplicadas" va deshabilitada
-hasta su REQ (plan DC-10) y "?" no hace nada todavia.
+senales, siempre desde el hilo principal. "Buscar carpetas duplicadas" (REQ-019) agrupa
+tambien las carpetas; se deshabilita durante el analisis. "?" no hace nada todavia.
 """
 
 import ctypes
@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout,
                                QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
-from core import ajustes, analisis, formato, rutas
+from core import ajustes, analisis, carpetas, formato, rutas
 from gui import tema
 from gui.componentes import BotonPrincipal, Cabecera, icono, imagen
 
@@ -207,16 +207,17 @@ class _Trabajo(QThread):
     listado = Signal(object)
     terminado = Signal(object)
 
-    def __init__(self, lista, metodo, control, ordenes=()):
+    def __init__(self, lista, metodo, control, ordenes=(), carpetas=False):
         super().__init__()
         self._lista, self._metodo, self._control = lista, metodo, control
-        self._ordenes = ordenes
+        self._ordenes, self._carpetas = ordenes, carpetas
 
     def run(self):
         resultado = None
         try:
             resultado = analisis.analizar(self._lista, self._metodo, self.avance.emit,
-                                          self._control, self.listado.emit, self._ordenes)
+                                          self._control, self.listado.emit, self._ordenes,
+                                          self._carpetas)
         finally:        # pase lo que pase, la pagina sale del estado "buscando"
             self.terminado.emit(resultado)
 
@@ -279,8 +280,7 @@ class Buscando(QWidget):
         separador.setFixedHeight(1)
 
         self.carpetas = QCheckBox("Buscar carpetas duplicadas")
-        self.carpetas.setChecked(True)
-        self.carpetas.setEnabled(False)
+        self.carpetas.setChecked(True)          # REQ-019; no se recuerda
         self.impedir = QCheckBox("Impedir que Windows entre en suspensión durante el análisis")
         self.ir_a_resultados = QCheckBox("Ir a la pestaña de resultados al finalizar")
         datos = ajustes.leer(self._carpeta)
@@ -470,6 +470,7 @@ class Buscando(QWidget):
     def _botones(self):
         hay_rutas = any(r.incluida for r in self._ubicacion.rutas)
         self.boton_analizar.setEnabled(hay_rutas and self.estado is None)
+        self.carpetas.setEnabled(self.estado is None)
         self.boton_pausa.setEnabled(self.estado is not None)
         self.boton_cancelar.setEnabled(self.estado is not None)
         if self.estado == "pausa":      # el boton de pausa pasa a reanudar
@@ -510,7 +511,8 @@ class Buscando(QWidget):
         ordenes = rutas.ordenes_de_ajustes(
             ajustes.leer(self._carpeta).get("carpetas_protegidas"))
         self._hilo = _Trabajo([dataclasses.replace(r) for r in self._ubicacion.rutas],
-                              self._criterios.metodo.currentText(), self._control, ordenes)
+                              self._criterios.metodo.currentText(), self._control, ordenes,
+                              self.carpetas.isChecked())
         self._hilo.avance.connect(self._al_avanzar)
         self._hilo.listado.connect(self._al_listar)
         self._hilo.terminado.connect(self._al_terminar)
@@ -589,7 +591,10 @@ class Buscando(QWidget):
                 "%s (%s)" % (_plural(resultado.en_grupos, "archivo tiene duplicados",
                                      "archivos tienen duplicados"),
                              formato.tamano(resultado.bytes_en_grupos)),
-                "0 grupos de carpetas (%s)" % formato.tamano(0),
+                "%s (%s)" % (_plural(len(resultado.grupos_carpetas), "grupo de carpetas",
+                                     "grupos de carpetas"),
+                             formato.tamano(sum(carpetas.tamano(g)
+                                                for g in resultado.grupos_carpetas))),
                 SIGUIENTE_PASO if resultado.grupos else SIN_DUPLICADOS)
             for linea, texto in zip(self.lineas[1:], textos):
                 linea.fijar(texto)

@@ -276,6 +276,32 @@ BarraEstado #insignia QLabel {{ color: {TEXT_SECONDARY}; }}
 Duplicados QTableView[previa="true"] {{
     selection-background-color: {STATE_SELECTED_INACTIVE};
 }}
+Carpetas #rotuloPagina {{
+    background: {BRAND_PRIMARY}; color: {TEXT_ON_BRAND}; font-weight: bold;
+    font-size: {FONT_SECTION_HEADER}px; padding: 3px 12px;
+    border-radius: {RADIUS_SECTION_HEADER}px;
+}}
+Carpetas #lateral {{
+    min-height: {lado_lateral}px; max-height: {lado_lateral}px;
+    min-width: {lado_lateral}px; max-width: {lado_lateral}px;
+    padding: 0; font-size: 22px; border-color: {BORDER_CONTROL};
+}}
+Carpetas #lateral:checked {{ background: {STATE_ACTIVE}; }}
+Carpetas #mensaje, Carpetas #negrita {{ font-weight: bold; }}
+Carpetas #mono {{ font-family: "{FONT_MONOSPACE}"; }}
+Carpetas #cuadrado {{ min-width: 20px; max-width: 20px; padding: 0; }}
+Carpetas #marcaCarpeta {{
+    border: none; background: transparent; padding: 0; min-width: 18px; max-width: 18px;
+}}
+Carpetas #contenida {{ color: {TEXT_SECONDARY}; }}
+Carpetas #lineaGrupo {{ background: {BORDER_CONTROL}; }}
+Carpetas QTreeWidget {{ border: none; }}
+Informacion {{ border-left: 1px solid {BORDER_CONTROL}; }}
+Informacion #tituloInformacion {{ font-size: {FONT_TAB_TITLE}px; }}
+Informacion QTableWidget {{ border: none; }}
+BarraCarpetas {{ background: {BRAND_SECONDARY}; }}
+BarraCarpetas QLabel {{ color: {TEXT_ON_BRAND}; }}
+BarraCarpetas #cifra {{ font-weight: bold; }}
 Busqueda #finalizado {{
     background: {STATE_SEARCH_FINISHED}; color: {TEXT_ON_BRAND}; font-weight: bold;
     padding: 1px 4px;
