@@ -22,10 +22,12 @@ SOLO_UNO = "solo_uno"                   # se marca uno por grupo
 POR_CARPETA = "por_carpeta"             # todos menos uno, por carpeta dentro del grupo
 POR_CONJUNTOS = "por_conjuntos"         # todos los conjuntos que dan las reglas menos uno
 
-# columnas de las reglas 6 y 7 y del patron de texto (REQ-013); "Enlaces" se omite (D-02)
-NOMBRE, RUTA, UNIDAD, TAMANO, CREADO, MODIFICADO, TIPO_DE_ARCHIVO, HASH = (
-    "nombre", "ruta", "unidad", "tamano", "creado", "modificado", "tipo", "hash")
-_NUMERICAS = {TAMANO: "tamano", CREADO: "creado", MODIFICADO: "modificado"}
+# columnas de las reglas 6 y 7 y del patron de texto (REQ-013); "Enlaces", solo si el
+# analisis los conto (REQ-020 D-03)
+NOMBRE, RUTA, UNIDAD, TAMANO, CREADO, MODIFICADO, TIPO_DE_ARCHIVO, HASH, ENLACES = (
+    "nombre", "ruta", "unidad", "tamano", "creado", "modificado", "tipo", "hash", "enlaces")
+_NUMERICAS = {TAMANO: "tamano", CREADO: "creado", MODIFICADO: "modificado",
+              ENLACES: "enlaces"}
 
 
 def _nombre(a):

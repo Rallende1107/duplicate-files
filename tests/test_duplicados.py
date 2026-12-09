@@ -62,11 +62,27 @@ def test_columnas_en_el_orden_de_dcp(pagina):
     assert [modelo.headerData(c, duplicados.Qt.Orientation.Horizontal)
             for c in range(modelo.columnCount())] == [
         "", "Nombre de archivo", "Ruta", "Unidad", "G", "Tamaño", "Creado", "Modificado",
-        "Tipo de Archivo", "Hash"]
+        "Tipo de Archivo", "Hash", "Enlaces"]
     fila = _fila(modelo, 0)
     assert fila[:6] == ["", "uno.png", "C:\\a\\", "C:\\", "1", "1,00 KB"]
     assert fila[8] == duplicados.tipo_de_archivo(".png") != ""
-    assert fila[9] == "ab12"
+    assert fila[9] == "ab12" and fila[10] == ""
+    assert pagina.lista.isColumnHidden(duplicados.ENLACES)     # sin contar (REQ-020 D-03)
+
+
+def test_columna_enlaces_si_se_contaron(pagina):
+    resultado = _resultado()
+    resultado.con_enlaces = True
+    resultado.grupos[0][0].enlaces = 2
+    pagina.fijar(resultado)
+    assert not pagina.lista.isColumnHidden(duplicados.ENLACES)
+    assert pagina.modelo.texto(0, duplicados.ENLACES) == "2"
+    combo = pagina.busqueda.columna
+    assert combo.model().item(combo.findText("Enlaces")).isEnabled()
+    patron = pagina.panel.columna_patron
+    assert patron.model().item(patron.findText("Enlaces")).isEnabled()
+    pagina.fijar(_resultado())
+    assert not combo.model().item(combo.findText("Enlaces")).isEnabled()
 
 
 def test_g_numera_los_grupos_desde_uno(pagina):

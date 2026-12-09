@@ -73,9 +73,9 @@ def test_menu_vista_refleja_el_modo(pagina):
 
 def test_vista_previa_anade_la_columna(pagina):
     modelo, cabecera = pagina.modelo, pagina.lista.horizontalHeader()
-    assert modelo.columnCount() == 10
-    pagina.modos[1].click()
     assert modelo.columnCount() == 11
+    pagina.modos[1].click()
+    assert modelo.columnCount() == 12
     assert modelo.headerData(duplicados.VISTA, duplicados.Qt.Orientation.Horizontal) == \
         "Vista previa"
     assert cabecera.visualIndex(duplicados.VISTA) == duplicados.NOMBRE  # delante del nombre
@@ -83,7 +83,7 @@ def test_vista_previa_anade_la_columna(pagina):
     previa = modelo.previa(0)
     assert previa.width() <= tema.RESULT_PREVIEW_WIDTH and previa.height() <= 94
     pagina.modos[0].click()
-    assert modelo.columnCount() == 10
+    assert modelo.columnCount() == 11
     assert pagina.lista.rowHeight(0) == tema.GRID_ROW_HEIGHT
 
 

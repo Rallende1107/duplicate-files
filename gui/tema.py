@@ -167,6 +167,7 @@ Expansor {{ border: none; background: transparent; padding: 0; text-align: left;
 Opcion {{ border: 1px solid transparent; border-radius: {RADIUS_BUTTON}px; }}
 Opcion[elegida="true"] {{ background: {STATE_ACTIVE}; border-color: {BORDER_BUTTON}; }}
 Criterios #panel {{ border: 1px solid {BORDER_BUTTON}; }}
+Criterios #lineaCriterio {{ background: {BORDER_CONTROL}; }}
 Conmutador {{
     min-height: {alto_conmutador}px; max-height: {alto_conmutador}px; padding: 0 4px;
 }}
