@@ -105,12 +105,14 @@ def test_al_terminar_la_ventana_recibe_los_recuentos(ventana):
     assert pagina.cabecera.titulo() == "Análisis terminado"
     assert [linea.texto() for linea in pagina.lineas[:4]] == [
         "6 archivo(s) analizados en 2 carpeta(s) (606 Bytes)", "3 grupos de duplicados",
-        "6 archivos tienen duplicados (606 Bytes)", "0 grupos de carpetas (0 Bytes)"]
+        "6 archivos tienen duplicados (606 Bytes)", "1 grupo de carpetas (606 Bytes)"]
     assert pagina.lineas[4].texto() == buscando.SIGUIENTE_PASO
     assert pagina.tiempo.text() == "Ninguna"
-    assert [fase.contador.text() for fase in pagina._fases] == [""] + ["6 / 6"] * 5
+    assert [fase.contador.text() for fase in pagina._fases] == [""] + ["6 / 6"] * 5 + ["1 / 1"]
     assert ventana.pestanas["archivos"].subtitulo() == "6 archivos"
     assert not ventana.pestanas["archivos"].isHidden()
+    assert ventana.pestanas["carpetas"].subtitulo() == "1 Grupo de Carpeta"   # REQ-019
+    assert not ventana.pestanas["carpetas"].isHidden()
     assert pagina.boton_analizar.isEnabled()
 
 
@@ -118,7 +120,7 @@ def test_sin_duplicados_la_banda_queda_sin_resultados(ventana):
     pagina = _analizar(ventana, "uno")
     assert pagina.lineas[1].texto() == "0 grupos de duplicados"
     assert pagina.lineas[4].texto() == buscando.SIN_DUPLICADOS
-    assert len(pagina._fases) == 2
+    assert len(pagina._fases) == 3                 # la ultima, la de carpetas (REQ-019)
     assert ventana.pestanas["archivos"].isHidden()
 
 
@@ -175,7 +177,7 @@ def test_las_casillas_se_recuerdan(carpetas):
     ventana = Ventana(carpetas / "ajustes")
     pagina = ventana.buscando
     assert not pagina.impedir.isChecked() and not pagina.ir_a_resultados.isChecked()
-    assert pagina.carpetas.isChecked() and not pagina.carpetas.isEnabled()
+    assert pagina.carpetas.isChecked() and pagina.carpetas.isEnabled()      # REQ-019
     pagina.ir_a_resultados.setChecked(True)
     assert ajustes.leer(carpetas / "ajustes")["ir_a_resultados"] is True
     assert ajustes.leer(carpetas / "ajustes")["impedir_suspension"] is False
@@ -214,3 +216,11 @@ def test_grafico_de_duplicados_sin_sectores_vacios(ventana):
 def test_reloj():
     assert [buscando.reloj(s) for s in (0, 0.9, 9, 3725)] == [
         "Ninguna", "Ninguna", "00:00:09", "01:02:05"]
+
+
+def test_sin_buscar_carpetas_no_hay_grupos_de_carpetas(ventana):
+    ventana.buscando.carpetas.setChecked(False)
+    pagina = _analizar(ventana, "uno", "dos")
+    assert pagina.lineas[3].texto() == "0 grupos de carpetas (0 Bytes)"
+    assert len(pagina._fases) == 6 and ventana.pestanas["carpetas"].isHidden()
+    assert pagina.carpetas.isEnabled()                 # deshabilitada solo durante el analisis

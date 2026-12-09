@@ -267,6 +267,33 @@ def exportar(ventana):
     ventana.eliminar.subpestanas[4].click()
 
 
+def carpetas_duplicadas(ventana):
+    """Como 09: dos juegos con las mismas subcarpetas de gui y un tercero con overlay
+    repetido; el grupo de scrollbar lleva dos carpetas en cursiva (dentro de phone)."""
+    ventana._temporal = tempfile.TemporaryDirectory()
+    raiz = Path(ventana._temporal.name) / "juegos"
+
+    def escribir(relativa, contenido):
+        ruta = raiz / relativa
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_bytes(contenido)
+
+    for juego in ("The Beach House", "Unbound Resort"):
+        escribir("%s/game/gui/%s.txt" % (juego, juego), juego.encode() * 50)
+        escribir("%s/game/gui/phone/textbox.png" % juego, b"t" * 150000)
+        escribir("%s/game/gui/phone/scrollbar/bar.png" % juego, b"s" * 5000)
+        escribir("%s/game/gui/scrollbar/bar.png" % juego, b"s" * 5000)
+        escribir("%s/game/gui/overlay/menu.png" % juego, b"o" * 115000)
+        escribir("%s/game/gui/button/idle.png" % juego, b"b" * 11200)
+    for sub in ("overlay", "phone/overlay"):
+        escribir("The Nighrest/game/gui/%s/menu.png" % sub, b"n" * 125000)
+    ventana.ubicacion.anadir(raiz)
+    ventana.buscando.analizar()
+    while ventana.buscando.estado:
+        QApplication.processEvents()
+    ventana.pestanas["carpetas"].click()
+
+
 # N -> (nombre, funcion que prepara la ventana)
 DEMOS = {
     10: ("ventana-vacia", lambda ventana: None),
@@ -291,6 +318,7 @@ DEMOS = {
     29: ("renombrar-archivos", renombrar),
     30: ("vincular-archivos", vincular),
     31: ("exportar", exportar),
+    32: ("carpetas-duplicadas", carpetas_duplicadas),
 }
 
 

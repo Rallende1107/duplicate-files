@@ -5,7 +5,7 @@ registro.
 Que se elimina, mueve, copia, renombra o vincula y como lo decide core.acciones; aqui se
 recogen las casillas, se pide confirmacion, se lanza el hilo y se pinta el registro.
 "Exportar" (REQ-018) escribe la lista a CSV y un archivo por lotes. La ayuda y el archivo de
-eventos van deshabilitados hasta REQ-030, y el CSV de carpetas hasta REQ-019.
+eventos van deshabilitados hasta REQ-030. El CSV de carpetas, REQ-019.
 """
 
 import ntpath
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 from core import acciones, ajustes, analisis, exportar, formato, rutas
 from gui import tema
 from gui.componentes import Cabecera, icono, imagen
+from gui.carpetas import grupos_de_carpetas
 from gui.duplicados import SIN_MARCAS, _propiedades, mensaje_de_marcas
 
 # texto de cada casilla, en el orden de 10
@@ -471,8 +472,8 @@ class Eliminar(QWidget):
         self.exportar_todos.clicked.connect(lambda: self.exportar_csv(False))
         self.insignia_exportar_todos = QLabel()
         self.exportar_carpetas = QPushButton(icono("folder-plus"), "Exportar")
-        self.exportar_carpetas.setEnabled(False)        # su formato llega con REQ-019
-        self.insignia_exportar_carpetas = QLabel("0 Grupos de Carpetas")
+        self.exportar_carpetas.clicked.connect(self.exportar_csv_carpetas)
+        self.insignia_exportar_carpetas = QLabel()
         self.plantilla = QLineEdit(exportar.plantilla_de_ajustes(
             ajustes.leer(self._carpeta).get("exportar")))
         self.plantilla.textChanged.connect(self._guardar_plantilla)
@@ -528,6 +529,9 @@ class Eliminar(QWidget):
         self.insignia_exportar_todos.setText("%d archivos" % en_lista)
         self.exportar_marcados.setEnabled(hay)
         self.exportar_todos.setEnabled(en_lista > 0)
+        n_carpetas = len(r.grupos_carpetas) if r is not None else 0
+        self.insignia_exportar_carpetas.setText(grupos_de_carpetas(n_carpetas))
+        self.exportar_carpetas.setEnabled(n_carpetas > 0)
         self.crear_lotes.setEnabled(hay and bool(self.plantilla.text().strip()))
         for casilla in (*self.casillas.values(), *self.casillas_traslado.values(),
                         self.destino, self.subcarpetas, self.prefijo, self.sufijo,
@@ -738,6 +742,21 @@ class Eliminar(QWidget):
             return
         self.registro.clear()
         self.registro.appendPlainText("%d archivo(s) exportado(s) a %s" % (len(filas), destino))
+
+    def exportar_csv_carpetas(self):
+        """Bloque 3 (REQ-019 CAMBIO-06): las carpetas de los grupos mostrados."""
+        destino = self.pedir_destino("Exportar a CSV", "Archivo CSV (*.csv)")
+        if not destino:
+            return
+        grupos = self.resultado.grupos_carpetas
+        try:
+            exportar.carpetas_a_csv(grupos, destino)
+        except OSError as e:
+            self.avisar("No se pudo escribir %s: %s" % (destino, e.strerror or e))
+            return
+        self.registro.clear()
+        self.registro.appendPlainText("%s exportado(s) a %s" % (
+            grupos_de_carpetas(len(grupos)), destino))
 
     def exportar_lotes(self):
         """Bloque 4 (CAMBIO-03): el archivo por lotes se escribe, nunca se ejecuta."""

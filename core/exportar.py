@@ -42,6 +42,23 @@ def a_csv(filas, destino):
         escritor.writerows(fila(a) for a in filas)
 
 
+CABECERA_CARPETAS = ("Grupo", "Ruta", "Tamaño", "Archivos", "Marcada", "Protegida")
+
+
+def carpetas_a_csv(grupos, destino):
+    """"CSV de carpetas" (REQ-019 D-06): una fila por carpeta mostrada, sin las contenidas en
+    otro grupo; mismo estilo que el CSV de archivos."""
+    with open(destino, "w", encoding="utf-8-sig", newline="") as f:
+        escritor = csv.writer(f, delimiter=";", lineterminator="\r\n")
+        escritor.writerow(CABECERA_CARPETAS)
+        for grupo in grupos:
+            for c in grupo:
+                if not c.contenida:
+                    escritor.writerow((str(c.grupo), c.ruta, str(c.tamano), str(len(c.archivos)),
+                                       "Sí" if c.marcada else "No",
+                                       "Sí" if c.protegida else "No"))
+
+
 def linea_de_lotes(a, plantilla):
     """/file = ruta completa entre comillas; /folder = su carpeta entre comillas (D-02)."""
     return (plantilla.replace("/folder", '"%s"' % ntpath.dirname(a.ruta))

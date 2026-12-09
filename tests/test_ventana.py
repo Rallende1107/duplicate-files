@@ -52,9 +52,9 @@ def test_con_resultados_hay_nueve_pestanas(ventana):
 def test_subtitulos_reflejan_los_recuentos(ventana):
     ventana.fijar_recuentos(28, 1)
     assert ventana.pestanas["archivos"].subtitulo() == "28 archivos"
-    assert ventana.pestanas["carpetas"].subtitulo() == "1 grupo de carpetas"
+    assert ventana.pestanas["carpetas"].subtitulo() == "1 Grupo de Carpeta"       # 13e (REQ-019)
     ventana.fijar_recuentos(576, 11)
-    assert ventana.pestanas["carpetas"].subtitulo() == "11 grupos de carpetas"
+    assert ventana.pestanas["carpetas"].subtitulo() == "11 Grupos de Carpetas"     # 09
 
 
 def test_si_la_pestana_activa_desaparece_pasa_a_analizar(ventana):

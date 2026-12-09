@@ -1,4 +1,5 @@
-"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005 a REQ-007, REQ-014).
+"""Ventana principal: banda de pestanas y paginas apiladas (REQ-003, REQ-005 a REQ-007, REQ-014,
+REQ-019).
 
 Cada pagina llega con su REQ; las que faltan estan vacias.
 """
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainW
 
 from gui import tema
 from gui.buscando import Buscando
+from gui.carpetas import Carpetas, grupos_de_carpetas
 from gui.componentes import imagen
 from gui.criterios import Criterios
 from gui.duplicados import Duplicados
@@ -161,9 +163,13 @@ class Ventana(QMainWindow):
         self.eliminar.eliminados.connect(self.duplicados.quitar)
         self.eliminar.renombrados.connect(self.duplicados.renombrados)
         self.duplicados.modelo.marcas.connect(self.eliminar.actualizar)
+        self.carpetas = Carpetas(carpeta_ajustes)       # marcas compartidas (REQ-019 D-04)
+        self.carpetas.cambio.connect(self.duplicados.modelo.marcas_cambiadas)
+        self.duplicados.modelo.marcas.connect(self.carpetas.refrescar)
+        self.eliminar.renombrados.connect(lambda _: self._al_cambiar_la_lista())
         paginas = {"criterios": self.criterios, "ubicacion": self.ubicacion,
                    "analizar": self.buscando, "archivos": self.duplicados,
-                   "eliminar": self.eliminar}
+                   "carpetas": self.carpetas, "eliminar": self.eliminar}
         for i, (clave, titulo, subtitulo, nombre_icono, color) in enumerate(PESTANAS):
             p = Pestana(titulo, subtitulo, nombre_icono, color)
             self.pestanas[clave] = p
@@ -192,9 +198,7 @@ class Ventana(QMainWindow):
         """
         self._archivos = archivos
         self.pestanas["archivos"].fijar_subtitulo("%d archivos" % archivos, True)
-        self.pestanas["carpetas"].fijar_subtitulo(
-            "1 grupo de carpetas" if grupos_carpetas == 1
-            else "%d grupos de carpetas" % grupos_carpetas, True)
+        self.pestanas["carpetas"].fijar_subtitulo(grupos_de_carpetas(grupos_carpetas), True)
         for clave in SOLO_CON_RESULTADOS:
             self.pestanas[clave].setVisible(archivos > 0)
         self.pestanas["carpetas"].setVisible(archivos > 0 and grupos_carpetas > 0)
@@ -219,15 +223,20 @@ class Ventana(QMainWindow):
         if pagina.estado is None:
             archivos = pagina.resultado.en_grupos if pagina.resultado else 0
             self.duplicados.fijar(pagina.resultado)
+            self.carpetas.fijar(pagina.resultado)
             self.eliminar.fijar(pagina.resultado)
-            self.fijar_recuentos(archivos, 0)
+            self.fijar_recuentos(archivos, len(self.carpetas.grupos()))
             if archivos and pagina.ir_a_resultados.isChecked():
                 self.pestanas["archivos"].setChecked(True)
 
     def _al_cambiar_la_lista(self):
-        """Se quitaron filas de la lista (REQ-009): cambia el recuento de la pestana."""
+        """Se quitaron (REQ-009) o renombraron filas: cambian los recuentos y los grupos de
+        carpetas (REQ-019)."""
         resultado = self.duplicados.modelo.resultado
-        self.fijar_recuentos(resultado.en_grupos if resultado else 0, 0)
+        self.carpetas.recalcular()
+        self.eliminar.actualizar()
+        self.fijar_recuentos(resultado.en_grupos if resultado else 0,
+                             len(self.carpetas.grupos()))
 
     def closeEvent(self, evento):
         self.buscando.detener()         # un analisis en marcha se cancela antes de cerrar
