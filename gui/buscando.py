@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QHBoxLayout,
                                QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
-from core import ajustes, analisis, carpetas, formato, rutas
+from core import ajustes, analisis, carpetas, criterios, formato, rutas
 from gui import tema
 from gui.componentes import BotonPrincipal, Cabecera, icono, imagen
 
@@ -30,6 +30,23 @@ MAX_TIPOS = len(tema.CHART_SERIES)      # los demas tipos se suman en "Otros"
 
 def _plural(n, uno, varios):
     return "%d %s" % (n, uno if n == 1 else varios)
+
+
+def resumen_de_filtros(c):
+    """La linea del embudo (REQ-020 CAMBIO-04): extensiones y, si los hay, tamano y fecha."""
+    partes = []
+    if c.todas_las_extensiones or not (c.incluir or c.excluir):
+        partes.append("Todas las extensiones de archivo")
+    else:
+        partes += (["Incluir: %s" % c.incluir] * bool(c.incluir)
+                   + ["Excluir: %s" % c.excluir] * bool(c.excluir))
+    if not c.cualquier_tamano and (c.minimo or c.maximo):
+        partes.append("Tamaño: %s - %s" % (
+            "%s %s" % (c.minimo, c.unidad_minimo) if c.minimo else "0",
+            "%s %s" % (c.maximo, c.unidad_maximo) if c.maximo else "sin límite"))
+    if not c.cualquier_fecha:
+        partes.append("Modificado: %s - %s" % (c.desde, c.hasta))
+    return " · ".join(partes)
 
 
 def reloj(segundos):
@@ -207,17 +224,17 @@ class _Trabajo(QThread):
     listado = Signal(object)
     terminado = Signal(object)
 
-    def __init__(self, lista, metodo, control, ordenes=(), carpetas=False):
+    def __init__(self, lista, metodo, control, ordenes=(), carpetas=False, criterios=None):
         super().__init__()
         self._lista, self._metodo, self._control = lista, metodo, control
-        self._ordenes, self._carpetas = ordenes, carpetas
+        self._ordenes, self._carpetas, self._criterios = ordenes, carpetas, criterios
 
     def run(self):
         resultado = None
         try:
             resultado = analisis.analizar(self._lista, self._metodo, self.avance.emit,
                                           self._control, self.listado.emit, self._ordenes,
-                                          self._carpetas)
+                                          self._carpetas, self._criterios)
         finally:        # pase lo que pase, la pagina sale del estado "buscando"
             self.terminado.emit(resultado)
 
@@ -239,6 +256,7 @@ class Buscando(QWidget):
         self._segundos = 0
         self._fases = []
         self.avisos = []
+        self.sin_condicion = False      # "Ignorar contenido" sin criterios (REQ-020 D-04)
         self._reloj = QTimer(self)
         self._reloj.timeout.connect(self._tic)
 
@@ -274,7 +292,8 @@ class Buscando(QWidget):
         self._unidades.setContentsMargins(46, 0, 0, 0)
         self._unidades.setSpacing(4)
         self.linea_metodo = Linea("fingerprint", tema.TEXT_SECONDARY)
-        linea_filtro = Linea("funnel", tema.ICON_BLUE, "Todas las extensiones de archivo")
+        self.linea_filtro = linea_filtro = Linea("funnel", tema.ICON_BLUE,
+                                                 "Todas las extensiones de archivo")
         separador = QFrame()
         separador.setObjectName("separador")
         separador.setFixedHeight(1)
@@ -416,8 +435,11 @@ class Buscando(QWidget):
     def actualizar(self):
         """Resumen y avisos segun el metodo y las rutas de este momento."""
         incluidas = [r for r in self._ubicacion.rutas if r.incluida]
-        self.linea_metodo.fijar("Modo Regular: Contenido exacto <i>(%s)</i>"
+        c = self._criterios.criterios()
+        self.linea_metodo.fijar("Modo Regular (Ignorar contenido)" if c.ignorar_contenido
+                                else "Modo Regular: Contenido exacto <i>(%s)</i>"
                                 % self._criterios.metodo.currentText())
+        self.linea_filtro.fijar(resumen_de_filtros(c))
         if incluidas:
             self.linea_rutas.fijar(
                 "1 carpeta de inicio en la siguiente unidad:" if len(incluidas) == 1
@@ -428,10 +450,12 @@ class Buscando(QWidget):
         else:
             self.linea_rutas.fijar("Por favor, seleccione una carpeta", "info")
             self.avisos = [SIN_RUTAS]
+        self.sin_condicion = c.ignorar_contenido and not c.condiciones()       # D-04
         self.unidades = sorted({rutas.unidad(r.ruta) for r in incluidas})
         self._rehacer(self._unidades, [self._fila_unidad(u) for u in self.unidades])
-        self._rehacer(self._caja_avisos, [self._aviso(texto, bool(incluidas))
-                                          for texto in self.avisos])
+        self._rehacer(self._caja_avisos,
+                      [self._aviso(texto, bool(incluidas)) for texto in self.avisos]
+                      + [self._aviso(criterios.SIN_CONDICION, True)] * self.sin_condicion)
         self._botones()
 
     @staticmethod
@@ -469,7 +493,8 @@ class Buscando(QWidget):
 
     def _botones(self):
         hay_rutas = any(r.incluida for r in self._ubicacion.rutas)
-        self.boton_analizar.setEnabled(hay_rutas and self.estado is None)
+        self.boton_analizar.setEnabled(hay_rutas and self.estado is None
+                                       and not self.sin_condicion)
         self.carpetas.setEnabled(self.estado is None)
         self.boton_pausa.setEnabled(self.estado is not None)
         self.boton_cancelar.setEnabled(self.estado is not None)
@@ -512,7 +537,7 @@ class Buscando(QWidget):
             ajustes.leer(self._carpeta).get("carpetas_protegidas"))
         self._hilo = _Trabajo([dataclasses.replace(r) for r in self._ubicacion.rutas],
                               self._criterios.metodo.currentText(), self._control, ordenes,
-                              self.carpetas.isChecked())
+                              self.carpetas.isChecked(), self._criterios.criterios())
         self._hilo.avance.connect(self._al_avanzar)
         self._hilo.listado.connect(self._al_listar)
         self._hilo.terminado.connect(self._al_terminar)

@@ -17,7 +17,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from core import carpetas as grupos_de_carpetas
+from core import criterios as criterios_de_busqueda
 from core import hashes
+from core.criterios import SIN_CONDICION, Criterios
 from core import rutas as reglas
 
 CONSTRUYENDO = "Construyendo lista de archivos…"
@@ -77,6 +79,7 @@ class Archivo:
     marcado: bool = False
     hash: str = ""              # el completo; vacio con Byte-to-Byte
     grupo: int = 0              # numero del grupo desde 1; lo pone Resultado.numerar
+    enlaces: int = 0            # enlaces duros, con "Contar Enlaces por archivos" (REQ-020)
 
 
 @dataclass
@@ -93,6 +96,7 @@ class Resultado:
     por_carpeta: dict = field(default_factory=dict)
     grupos_carpetas: list = field(default_factory=list)     # de core.carpetas (REQ-019)
     con_carpetas: bool = False      # se pidio "Buscar carpetas duplicadas"
+    con_enlaces: bool = False       # se pidio "Contar Enlaces por archivos" (REQ-020)
 
     def __post_init__(self):
         self.numerar()
@@ -164,31 +168,44 @@ class _Fases:
 
 
 def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=(),
-             carpetas=False):
+             carpetas=False, criterios=None):
     """Grupos de archivos con el mismo contenido; None si se cancelo.
 
     `ordenes` son las carpetas protegidas y desprotegidas desde el menu (core.rutas). Con
     `carpetas` ("Buscar carpetas duplicadas", REQ-019) se agrupan tambien las carpetas.
+    `criterios` (core.criterios, REQ-020): filtros, condiciones e "Ignorar contenido"; con
+    este y sin ninguna condicion, ValueError(SIN_CONDICION).
 
     `progreso(indice, fase, hecho, total)` publica el avance (hecho y total son None en una
     fase sin contador). `listado(resultado)` recibe el recuento, todavia sin grupos, al
     terminar de construir la lista.
     """
+    c = criterios or Criterios()
+    if c.ignorar_contenido and not c.condiciones():
+        raise ValueError(SIN_CONDICION)
     control = control or Control()
     fases = _Fases(progreso)
     inicio = time.monotonic()
-    r = Resultado()
+    r = Resultado(con_enlaces=c.contar_enlaces)
     try:
         fases.nueva(CONSTRUYENDO)
-        archivos = _listar(rutas, control, r, ordenes)
+        archivos, raices, identidad = _listar(rutas, control, r, ordenes, c)
         if listado:
             listado(r)
-        porciones = defaultdict(list)
-        for a in archivos:
-            porciones[a.tamano].append(a)
-        conjuntos = [c for c in porciones.values() if len(c) > 1]
+        candidatos = [a for a in archivos if a.tamano or not c.excluir_cero]
+        if c.ignorar_contenido:
+            conjuntos = [candidatos] if len(candidatos) > 1 else []
+        else:
+            porciones = defaultdict(list)
+            for a in candidatos:
+                porciones[a.tamano].append(a)
+            conjuntos = [k for k in porciones.values() if len(k) > 1]
+        if c.condiciones():
+            conjuntos = criterios_de_busqueda.agrupar(conjuntos, raices.get, c)
         fases.nueva(COMPARANDO, len(archivos), len(archivos))
-        if conjuntos and metodo == "Byte-to-Byte":
+        if c.ignorar_contenido:
+            pass
+        elif conjuntos and metodo == "Byte-to-Byte":
             conjuntos = _byte_a_byte(conjuntos, fases, control, r.omitidos)
         elif conjuntos:
             for plantilla, limite in ((HASH_TRAMO, hashes.TRAMO), (HASH_COMPLETO, None)):
@@ -200,9 +217,11 @@ def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=(
                     break
     except _Cancelado:
         return None
+    conjuntos = [sorted(k, key=lambda a: ntpath.normcase(a.ruta)) for k in conjuntos]
+    conjuntos = criterios_de_busqueda.descartar(
+        conjuntos, c, identidad if c.contar_enlaces and c.excluir_enlazados else None)
     # los grupos de una carpeta van antes que los de sus subcarpetas (REQ-007 D-06)
-    r.grupos = sorted((sorted(c, key=lambda a: ntpath.normcase(a.ruta)) for c in conjuntos),
-                      key=lambda g: ntpath.split(ntpath.normcase(g[0].ruta)))
+    r.grupos = sorted(conjuntos, key=lambda g: ntpath.split(ntpath.normcase(g[0].ruta)))
     r.numerar()
     r.con_carpetas = carpetas
     if carpetas:
@@ -214,13 +233,18 @@ def analizar(rutas, metodo, progreso=None, control=None, listado=None, ordenes=(
     return r
 
 
-def _listar(rutas, control, r, ordenes=()):
-    """Archivos de las rutas incluidas; llena los recuentos y los omitidos de `r`."""
-    archivos, vistas = [], set()
+def _listar(rutas, control, r, ordenes=(), c=None):
+    """Archivos de las rutas incluidas que pasan los filtros de busqueda; llena los recuentos
+    y los omitidos de `r`. Tambien da la ruta de busqueda de cada archivo y, si se cuentan
+    los enlaces, su identidad en disco (D-03)."""
+    c = c or Criterios()
+    entra = criterios_de_busqueda.filtro(c)
+    archivos, vistas, raices, identidad = [], set(), {}, {}
     for ruta in rutas:
         if not ruta.incluida or not os.path.isdir(ruta.ruta):
             continue
-        pendientes = [ntpath.normpath(ruta.ruta)]
+        raiz = ntpath.normpath(ruta.ruta)
+        pendientes = [raiz]
         while pendientes:
             control.punto()
             carpeta = pendientes.pop()
@@ -249,9 +273,20 @@ def _listar(rutas, control, r, ordenes=()):
                     elif reglas.entra(rutas, ntpath.join(e.path, "x")):
                         pendientes.append(e.path)
                 elif stat.S_ISREG(info.st_mode):
-                    archivos.append(Archivo(e.path, info.st_size,
-                                            getattr(info, "st_birthtime", info.st_ctime),
-                                            info.st_mtime, protegida))
+                    if not entra(e.path, info.st_size, info.st_mtime):
+                        continue
+                    archivo = Archivo(e.path, info.st_size,
+                                      getattr(info, "st_birthtime", info.st_ctime),
+                                      info.st_mtime, protegida)
+                    if c.contar_enlaces:
+                        try:        # scandir no da los enlaces en Windows: stat completo
+                            completo = os.stat(e.path)
+                            archivo.enlaces = completo.st_nlink
+                            identidad[e.path] = (completo.st_dev, completo.st_ino)
+                        except OSError:
+                            pass
+                    archivos.append(archivo)
+                    raices[e.path] = raiz
                     r.por_carpeta[clave] += 1
                     extension = ntpath.splitext(e.name)[1][1:].upper()
                     r.por_extension[extension] = (r.por_extension.get(extension, 0)
@@ -259,7 +294,7 @@ def _listar(rutas, control, r, ordenes=()):
                     r.bytes += info.st_size
     r.archivos = len(archivos)
     r.carpetas = len(vistas)
-    return archivos
+    return archivos, raices, identidad
 
 
 def _por_hash(conjuntos, metodo, limite, plantilla, fases, control, omitidos):

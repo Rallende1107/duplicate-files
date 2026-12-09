@@ -38,19 +38,19 @@ from gui.previsualizar import Previsualizar, cargar, es_imagen
 from gui.reproductor import Reproductor
 
 COLUMNAS = ("", "Nombre de archivo", "Ruta", "Unidad", "G", "Tamaño", "Creado", "Modificado",
-            "Tipo de Archivo", "Hash")
-CASILLA, NOMBRE, RUTA, UNIDAD, GRUPO, TAMANO, CREADO, MODIFICADO, TIPO, HASH = range(10)
-VISTA = 10                      # "Vista previa": solo en ese modo, se ve delante del nombre (17a)
+            "Tipo de Archivo", "Hash", "Enlaces")
+CASILLA, NOMBRE, RUTA, UNIDAD, GRUPO, TAMANO, CREADO, MODIFICADO, TIPO, HASH, ENLACES = range(11)
+VISTA = 11                      # "Vista previa": solo en ese modo, se ve delante del nombre (17a)
 MODOS = ("detalles", "vista_previa", "miniaturas")     # en ajustes.json, "modo_de_lista"
 ALTO_CON_IMAGEN, ALTO_SIN_IMAGEN = 94, 31              # filas de la lista con vista previa
-# el desplegable de la busqueda (17m); "Enlaces" se omite por ahora (D-06)
+# el desplegable de la busqueda (17m); "Enlaces", solo si se contaron (REQ-020 D-03)
 BUSCABLES = [(COLUMNAS[c], c) for c in (NOMBRE, RUTA, UNIDAD, TAMANO, CREADO, MODIFICADO, TIPO,
-                                        HASH)]
+                                        HASH, ENLACES)]
 # columna de core.seleccion (reglas y patron del Asistente, REQ-013) -> columna de la lista
 COLUMNA_DE = {seleccion.NOMBRE: NOMBRE, seleccion.RUTA: RUTA, seleccion.UNIDAD: UNIDAD,
               seleccion.TAMANO: TAMANO, seleccion.CREADO: CREADO,
               seleccion.MODIFICADO: MODIFICADO, seleccion.TIPO_DE_ARCHIVO: TIPO,
-              seleccion.HASH: HASH}
+              seleccion.HASH: HASH, seleccion.ENLACES: ENLACES}
 SIN_MARCAS = "No hay archivos marcados para eliminar."
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
@@ -94,6 +94,8 @@ def texto_de(a, columna):
         return tipo_de_archivo(ntpath.splitext(a.ruta)[1].lower())
     if columna == HASH:
         return a.hash
+    if columna == ENLACES:          # 0: no se contaron (REQ-020)
+        return str(a.enlaces) if a.enlaces else ""
     return ""
 
 
@@ -329,7 +331,7 @@ class Modelo(QAbstractTableModel):
                 fuente.setItalic(True)
                 fuente.setStrikeOut(True)
                 return fuente
-        if rol == Qt.ItemDataRole.TextAlignmentRole and columna == GRUPO:
+        if rol == Qt.ItemDataRole.TextAlignmentRole and columna in (GRUPO, ENLACES):
             return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         return None
 
@@ -528,7 +530,21 @@ class Duplicados(QWidget):
         self.modelo.fijar(resultado)
         self.barra.fijar(resultado)
         self.panel.fijar(resultado)
+        self._enlaces()
         self.aplicar_filtros()
+
+    def con_enlaces(self):
+        return bool(self.modelo.resultado and self.modelo.resultado.con_enlaces)
+
+    def _enlaces(self):
+        """La columna "Enlaces" y su opcion en la busqueda, solo si se contaron (D-03)."""
+        con = self.con_enlaces()
+        self.lista.setColumnHidden(ENLACES, not con)
+        combo = self.busqueda.columna
+        i = [c for _, c in BUSCABLES].index(ENLACES)
+        combo.model().item(i).setEnabled(con)
+        if not con and combo.currentIndex() == i:
+            combo.setCurrentIndex(0)
 
     # ---- armado ----
 
@@ -1015,6 +1031,7 @@ class Duplicados(QWidget):
         if modo == 1:
             cabecera.moveSection(cabecera.visualIndex(VISTA), NOMBRE)
             cabecera.resizeSection(VISTA, tema.RESULT_PREVIEW_WIDTH)
+        self._enlaces()
         self._alturas()
         self.pila.setCurrentIndex(1 if modo == 2 else 0)
         if recordar:

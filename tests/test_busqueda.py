@@ -94,7 +94,7 @@ def test_comparar_columna_completa(pagina):
 def test_busca_en_la_columna_elegida(pagina):
     pagina.busqueda.columna.setCurrentText("Ruta")
     assert _buscar(pagina, "\\b\\") == 2
-    assert pagina.busqueda.columna.count() == 8          # 17m sin "Enlaces" (D-06)
+    assert pagina.busqueda.columna.count() == 9          # "Enlaces", deshabilitada (REQ-020)
 
 
 def test_campo_vacio_deshabilita_buscar(pagina):

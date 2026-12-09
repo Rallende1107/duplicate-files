@@ -38,12 +38,13 @@ OPCIONES = (
      ("Mayor profundidad de carpeta en cada grupo", "profundidad_mayor"),
      ("Menor profundidad de carpeta en cada grupo", "profundidad_menor")),
 )
-# columnas de las reglas 6 y 7 y del patron; "Enlaces" se ve pero se omite (D-02)
+# columnas de las reglas 6 y 7 y del patron; "Enlaces", habilitada solo si el analisis
+# conto los enlaces (REQ-020 D-03)
 COLUMNAS = (("Nombre de archivo", seleccion.NOMBRE), ("Ruta", seleccion.RUTA),
             ("Unidad", seleccion.UNIDAD), ("Tamaño", seleccion.TAMANO),
             ("Creado", seleccion.CREADO), ("Modificado", seleccion.MODIFICADO),
             ("Tipo de Archivo", seleccion.TIPO_DE_ARCHIVO), ("Hash", seleccion.HASH),
-            ("Enlaces", None))
+            ("Enlaces", seleccion.ENLACES))
 VACIO = (("Menor/vacío", "menor"), ("Mayor/no vacío", "mayor"))               # regla 6
 TEXTO = (("Contiene", "contiene"), ("No contiene", "no_contiene"), ("Empieza por", "empieza"))
 POR_COLUMNA, POR_TEXTO = 5, 6           # tipos de las reglas 6 y 7
@@ -56,6 +57,16 @@ def _desplegable(opciones):
         combo.addItem(texto, clave)
         combo.model().item(i).setEnabled(clave is not None)
     return combo
+
+
+def habilitar_enlaces(combo, con):
+    """La entrada "Enlaces" de un desplegable de columnas; si se deshabilita estando
+    elegida, vuelve a la primera."""
+    i = combo.findData(seleccion.ENLACES)
+    if i >= 0:
+        combo.model().item(i).setEnabled(con)
+        if not con and combo.currentIndex() == i:
+            combo.setCurrentIndex(0)
 
 
 def _cuadrado(texto):
@@ -171,6 +182,12 @@ class Asistente(QFrame):
         """Un analisis nuevo: no hay marcas anteriores que devolver (D-06)."""
         self.resultado = resultado
         self._recordar(None)
+        self._enlaces()
+
+    def _enlaces(self):
+        con = bool(self.resultado and self.resultado.con_enlaces)
+        for combo in [r.columna for r in self.reglas if r.columna] + [self.columna_patron]:
+            habilitar_enlaces(combo, con)
 
     # ---- armado ----
 
@@ -289,6 +306,7 @@ class Asistente(QFrame):
         rejilla = QGridLayout()
         rejilla.setSpacing(6)
         self.columna_patron = _desplegable(COLUMNAS)
+        habilitar_enlaces(self.columna_patron, False)       # hasta un analisis que los cuente
         self.patron = QLineEdit()
         derecha = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         rejilla.addWidget(QLabel("Nombre de columna"), 0, 0, derecha)
@@ -386,6 +404,8 @@ class Asistente(QFrame):
 
     def _anadir(self, tipo, posicion=None):
         regla = Regla(tipo)
+        if regla.columna:
+            habilitar_enlaces(regla.columna, bool(self.resultado and self.resultado.con_enlaces))
         posicion = len(self.reglas) if posicion is None else posicion
         self.reglas.insert(posicion, regla)
         self._filas.insertWidget(posicion, regla)

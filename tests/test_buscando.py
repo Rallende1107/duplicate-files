@@ -224,3 +224,27 @@ def test_sin_buscar_carpetas_no_hay_grupos_de_carpetas(ventana):
     assert pagina.lineas[3].texto() == "0 grupos de carpetas (0 Bytes)"
     assert len(pagina._fases) == 6 and ventana.pestanas["carpetas"].isHidden()
     assert pagina.carpetas.isEnabled()                 # deshabilitada solo durante el analisis
+
+
+def test_ignorar_contenido_sin_criterios_avisa_y_no_analiza(ventana, carpetas):
+    ventana.ubicacion.anadir(carpetas / "uno")
+    ventana.criterios.ignorar.radio.setChecked(True)
+    pagina = ventana.buscando
+    pagina.actualizar()
+    assert pagina.linea_metodo.texto() == "Modo Regular (Ignorar contenido)"
+    assert pagina.sin_condicion and not pagina.boton_analizar.isEnabled()
+    pagina.analizar()
+    assert pagina.estado is None and pagina.resultado is None
+    ventana.criterios.mismo_nombre.setChecked(True)
+    pagina.actualizar()
+    assert pagina.boton_analizar.isEnabled()
+
+
+def test_resumen_de_filtros(ventana):
+    criterios = ventana.criterios
+    criterios.todas_las_extensiones.setChecked(False)
+    criterios.incluir.setText("jpg;png")
+    criterios.cualquier_tamano.setChecked(False)
+    criterios.minimo.setText("10")
+    ventana.buscando.actualizar()
+    assert ventana.buscando.linea_filtro.texto() == "Incluir: jpg;png · Tamaño: 10 KB - sin límite"
